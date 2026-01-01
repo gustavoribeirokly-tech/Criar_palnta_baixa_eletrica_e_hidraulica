@@ -1,0 +1,1102 @@
+
+<!DOCTYPE html>
+<html class="dark" lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>PlantaFácil Studio</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    
+    <!-- Fonts -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
+      rel="stylesheet"
+    />
+    <link href="https://fonts.googleapis.com" rel="preconnect" />
+    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- React & ReactDOM (CDN) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel (para compilar JSX no navegador) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Bibliotecas Externas (PDF e Canvas) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+
+    <script>
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              primary: "#137fec",
+              "background-light": "#f6f7f8",
+              "background-dark": "#101922",
+            },
+            fontFamily: {
+              display: ["Inter", "sans-serif"],
+              sans: ["Inter", "sans-serif"],
+            },
+            borderRadius: {
+              DEFAULT: "0.25rem",
+              lg: "0.5rem",
+              xl: "0.75rem",
+              full: "9999px",
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      /* Light Mode Grid */
+      .grid-canvas {
+        background-image: linear-gradient(to right, rgba(0, 0, 0, 0.1) 1px, transparent 1px),
+                          linear-gradient(to bottom, rgba(0, 0, 0, 0.1) 1px, transparent 1px);
+      }
+      .grid-canvas-sub {
+        background-image: linear-gradient(to right, rgba(0, 0, 0, 0.05) 1px, transparent 1px),
+                          linear-gradient(to bottom, rgba(0, 0, 0, 0.05) 1px, transparent 1px);
+      }
+
+      /* Dark Mode Grid */
+      html.dark .grid-canvas {
+        background-image: linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+                          linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+      }
+      html.dark .grid-canvas-sub {
+        background-image: linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+                          linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+      }
+      body {
+        margin: 0;
+        font-family: 'Inter', sans-serif;
+      }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@^19.2.3",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+    "react/": "https://esm.sh/react@^19.2.3/",
+    "jspdf": "https://esm.sh/jspdf@^3.0.4",
+    "html2canvas": "https://esm.sh/html2canvas@^1.4.1"
+  }
+}
+</script>
+</head>
+<body class="bg-background-light dark:bg-background-dark text-slate-900 dark:text-white font-display overflow-hidden h-screen">
+    <div id="root" class="h-full"></div>
+
+    <!-- Application Code -->
+    <script type="text/babel" data-presets="react,typescript">
+        
+        // --- TYPES & CONSTANTS ---
+        const SCALE_PX_PER_METER = 50; 
+        const GRID_SIZE = 25; 
+        // 5cm spacing in pixels for wire rendering
+        const WIRE_SPACING_PX = 0.05 * SCALE_PX_PER_METER; 
+
+        // --- UTILS / GEOMETRY ---
+        const distance = (p1, p2) => {
+            return Math.sqrt(Math.pow(p2.x - p1.x, 2) + Math.pow(p2.y - p1.y, 2));
+        };
+
+        const formatLength = (pixels) => {
+            const meters = pixels / SCALE_PX_PER_METER;
+            return `${meters.toFixed(2)} m`;
+        };
+
+        const snapPoint = (p, active, gridSizePx = GRID_SIZE) => {
+            if (!active) return p;
+            return {
+                x: Math.round(p.x / gridSizePx) * gridSizePx,
+                y: Math.round(p.y / gridSizePx) * gridSizePx,
+            };
+        };
+
+        const midpoint = (p1, p2) => {
+            return {
+                x: (p1.x + p2.x) / 2,
+                y: (p1.y + p2.y) / 2,
+            };
+        };
+
+        const getAngle = (p1, p2) => {
+            return Math.atan2(p2.y - p1.y, p2.x - p1.x) * (180 / Math.PI);
+        };
+
+        const projectPointOnLine = (p, a, b) => {
+            const l2 = Math.pow(distance(a, b), 2);
+            if (l2 === 0) return { point: a, t: 0, dist: distance(p, a) };
+            
+            let t = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2;
+            t = Math.max(0, Math.min(1, t));
+            
+            const projection = {
+                x: a.x + t * (b.x - a.x),
+                y: a.y + t * (b.y - a.y)
+            };
+            
+            return { point: projection, t, dist: distance(p, projection) };
+        };
+
+        const resizeWall = (wall, newLengthPx) => {
+            const currentLen = distance(wall.start, wall.end);
+            if (currentLen === 0) return wall;
+            
+            const ratio = newLengthPx / currentLen;
+            const newEnd = {
+                x: wall.start.x + (wall.end.x - wall.start.x) * ratio,
+                y: wall.start.y + (wall.end.y - wall.start.y) * ratio
+            };
+            
+            return { ...wall, end: newEnd };
+        };
+
+        // --- COMPONENTS ---
+
+        // 1. HEADER
+        const Header = ({ 
+            onUndo, onRedo, canUndo, canRedo, 
+            isDarkMode, onToggleTheme, onExportPDF, 
+            onSaveProject, onLoadProject, 
+            projectName, onProjectNameChange 
+        }) => {
+            const fileInputRef = React.useRef(null);
+
+            const handleOpenClick = () => {
+                fileInputRef.current?.click();
+            };
+
+            return (
+                <header className="flex items-center justify-between whitespace-nowrap border-b border-solid border-slate-200 dark:border-[#283039] px-6 py-3 bg-white dark:bg-[#111418] shrink-0 z-20 transition-colors">
+                    <div className="flex items-center gap-4">
+                        <div className="size-8 flex items-center justify-center text-primary">
+                            <span className="material-symbols-outlined text-[32px] text-blue-500">architecture</span>
+                        </div>
+                        <div className="flex flex-col">
+                            <h2 className="text-slate-500 dark:text-slate-400 text-xs font-bold uppercase tracking-wider mb-1">
+                            Projeto
+                            </h2>
+                            <input 
+                                type="text" 
+                                value={projectName}
+                                onChange={(e) => onProjectNameChange(e.target.value)}
+                                placeholder="Nome do Projeto"
+                                className="bg-transparent border-b border-transparent hover:border-slate-300 focus:border-blue-500 outline-none text-slate-900 dark:text-white text-lg font-bold leading-tight placeholder-slate-300 dark:placeholder-slate-600 transition-colors w-64"
+                            />
+                        </div>
+                    </div>
+                    <div className="flex flex-1 justify-end gap-8">
+                        <div className="flex gap-2">
+                        <button onClick={onToggleTheme} className="flex items-center justify-center overflow-hidden rounded-lg h-9 w-9 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] transition-colors text-slate-900 dark:text-white mr-2" title={isDarkMode ? "Modo Claro" : "Modo Escuro"}>
+                            <span className="material-symbols-outlined text-[20px]">{isDarkMode ? 'light_mode' : 'dark_mode'}</span>
+                        </button>
+
+                        <input type="file" ref={fileInputRef} onChange={onLoadProject} accept=".json" className="hidden" />
+
+                        <button onClick={handleOpenClick} className="flex items-center justify-center overflow-hidden rounded-lg h-9 px-4 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] transition-colors text-slate-900 dark:text-white text-sm font-bold leading-normal tracking-[0.015em]">
+                            <span className="truncate">Abrir Projeto</span>
+                        </button>
+
+                        <button onClick={onSaveProject} className="flex items-center justify-center overflow-hidden rounded-lg h-9 px-4 bg-blue-600 hover:bg-blue-700 transition-colors text-white text-sm font-bold leading-normal tracking-[0.015em]">
+                            <span className="truncate">Salvar Projeto</span>
+                        </button>
+                        
+                        <button onClick={onExportPDF} className="flex items-center justify-center overflow-hidden rounded-lg h-9 px-4 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] transition-colors text-slate-900 dark:text-white text-sm font-bold leading-normal tracking-[0.015em]">
+                            <span className="truncate">Exportar PDF</span>
+                        </button>
+                        <div className="w-px h-9 bg-slate-200 dark:bg-[#283039] mx-2"></div>
+                        <button onClick={onUndo} disabled={!canUndo} className={`flex items-center justify-center overflow-hidden rounded-lg h-9 w-9 bg-slate-100 dark:bg-[#283039] transition-colors ${!canUndo ? 'opacity-50 cursor-not-allowed text-slate-400' : 'hover:bg-slate-200 dark:hover:bg-[#3b4754] text-slate-900 dark:text-white'}`} title="Desfazer (Ctrl+Z)">
+                            <span className="material-symbols-outlined text-[20px]">undo</span>
+                        </button>
+                        <button onClick={onRedo} disabled={!canRedo} className={`flex items-center justify-center overflow-hidden rounded-lg h-9 w-9 bg-slate-100 dark:bg-[#283039] transition-colors ${!canRedo ? 'opacity-50 cursor-not-allowed text-slate-400' : 'hover:bg-slate-200 dark:hover:bg-[#3b4754] text-slate-900 dark:text-white'}`} title="Refazer (Ctrl+Y)">
+                            <span className="material-symbols-outlined text-[20px]">redo</span>
+                        </button>
+                        </div>
+                    </div>
+                </header>
+            );
+        };
+
+        // 2. TOOLBAR
+        const NumericInput = ({ value, onChange, className, ...props }) => {
+            const [localValue, setLocalValue] = React.useState(value.toString());
+            const inputRef = React.useRef(null);
+
+            React.useEffect(() => {
+                if (document.activeElement !== inputRef.current) {
+                    setLocalValue(value.toString());
+                }
+            }, [value]);
+
+            const handleChange = (e) => {
+                const val = e.target.value;
+                setLocalValue(val);
+                const parsed = parseFloat(val);
+                if (!isNaN(parsed)) {
+                    onChange(parsed);
+                }
+            };
+
+            return <input ref={inputRef} type="number" {...props} className={className} value={localValue} onChange={handleChange} />;
+        };
+
+        const Toolbar = ({
+            activeTool, setTool, activeLayer, setLayer, snapToGrid, toggleSnap,
+            showMeasures, toggleMeasures, polarIncrement, setPolarIncrement,
+            defaultWallThickness, setDefaultWallThickness, gridSize, setGridSize,
+            roomWidth, setRoomWidth, roomHeight, setRoomHeight,
+            wireSettings, setWireSettings, plumbingSettings, setPlumbingSettings,
+            showElectricalOverlay, setShowElectricalOverlay, showPlumbingOverlay, setShowPlumbingOverlay
+        }) => {
+            const floorPlanTools = [
+                { id: 'SELECT', icon: 'near_me', label: 'Selecionar' },
+                { id: 'WALL', icon: 'rectangle', label: 'Paredes' },
+                { id: 'ROOM', icon: 'grid_view', label: 'Cômodos' },
+                { id: 'MOVE_ROOM', icon: 'drag_pan', label: 'Mover Cômodo' },
+                { id: 'DOOR', icon: 'door_front', label: 'Porta' },
+                { id: 'WINDOW', icon: 'window', label: 'Janela' },
+            ];
+            const electricalTools = [
+                { id: 'SELECT', icon: 'near_me', label: 'Selecionar' },
+                { id: 'WIRE', icon: 'timeline', label: 'Fios (F/N/T)' },
+                { id: 'SWITCH', icon: 'toggle_on', label: 'Interruptor' },
+                { id: 'SOCKET', icon: 'power', label: 'Tomada' },
+                { id: 'SOCKET_SWITCH', icon: 'settings_power', label: 'Conj. Tomada/Int.' },
+                { id: 'LAMP', icon: 'lightbulb', label: 'Lâmpada' },
+            ];
+            const plumbingTools = [
+                { id: 'SELECT', icon: 'near_me', label: 'Selecionar' },
+                { id: 'PIPE', icon: 'water_pump', label: 'Tubulação' },
+                { id: 'FITTING', icon: 'conversion_path', label: 'Conexões' },
+            ];
+
+            const currentTools = activeLayer === 'ELECTRICAL' ? electricalTools : (activeLayer === 'PLUMBING' ? plumbingTools : floorPlanTools);
+
+            return (
+                <aside className="w-64 flex flex-col border-r border-slate-200 dark:border-[#283039] bg-white dark:bg-[#111418] overflow-y-auto shrink-0 z-10">
+                    <div className="flex p-2 gap-1 border-b border-slate-200 dark:border-[#283039]">
+                        <button onClick={() => { setLayer('FLOOR_PLAN'); setTool('SELECT'); }} className={`flex-1 py-2 text-xs font-bold rounded ${activeLayer === 'FLOOR_PLAN' ? 'bg-blue-500 text-white' : 'bg-slate-100 dark:bg-[#1b2229] text-slate-500 dark:text-[#9dabb9] hover:bg-slate-200 dark:hover:bg-[#283039]'}`}>Planta</button>
+                        <button onClick={() => { setLayer('ELECTRICAL'); setTool('SELECT'); }} className={`flex-1 py-2 text-xs font-bold rounded ${activeLayer === 'ELECTRICAL' ? 'bg-yellow-500 text-white' : 'bg-slate-100 dark:bg-[#1b2229] text-slate-500 dark:text-[#9dabb9]'} hover:bg-slate-200 dark:hover:bg-[#283039]`}>Elétrica</button>
+                        <button onClick={() => { setLayer('PLUMBING'); setTool('SELECT'); }} className={`flex-1 py-2 text-xs font-bold rounded ${activeLayer === 'PLUMBING' ? 'bg-cyan-500 text-white' : 'bg-slate-100 dark:bg-[#1b2229] text-slate-500 dark:text-[#9dabb9]'} hover:bg-slate-200 dark:hover:bg-[#283039]`}>Hidráulica</button>
+                    </div>
+
+                    <div className="flex flex-col h-full">
+                        <div className="p-4 border-b border-slate-200 dark:border-[#283039]">
+                            <div className="flex flex-col mb-3">
+                                <h1 className="text-slate-900 dark:text-white text-base font-bold leading-normal">
+                                    {activeLayer === 'ELECTRICAL' ? 'Ferramentas Elétricas' : (activeLayer === 'PLUMBING' ? 'Ferramentas Hidráulicas' : 'Construção')}
+                                </h1>
+                                <p className="text-slate-500 dark:text-[#9dabb9] text-xs font-normal mt-1">Selecione para usar</p>
+                            </div>
+                            
+                            <div className="flex flex-col gap-1">
+                                {currentTools.map((tool) => (
+                                    <React.Fragment key={tool.id}>
+                                        <button onClick={() => setTool(tool.id)} className={`flex items-center gap-3 px-3 py-2 rounded-lg transition-colors group ${activeTool === tool.id ? (activeLayer === 'ELECTRICAL' ? 'bg-yellow-500/10 text-yellow-500 border-yellow-500/20' : activeLayer === 'PLUMBING' ? 'bg-cyan-500/10 text-cyan-500 border-cyan-500/20' : 'bg-blue-500/10 text-blue-500 border-blue-500/20') + ' border dark:border-transparent' : 'hover:bg-slate-100 dark:hover:bg-[#283039] text-slate-700 dark:text-white'}`}>
+                                            <span className={`material-symbols-outlined text-[20px] ${activeTool === tool.id ? (activeLayer === 'ELECTRICAL' ? 'text-yellow-500' : activeLayer === 'PLUMBING' ? 'text-cyan-500' : 'text-blue-500') : 'text-slate-400 group-hover:text-slate-600 dark:text-[#9dabb9]'}`}>{tool.icon}</span>
+                                            <p className="text-sm font-medium leading-normal">{tool.label}</p>
+                                        </button>
+                                        
+                                        {activeLayer === 'PLUMBING' && activeTool === tool.id && tool.id !== 'SELECT' && (
+                                            <div className="ml-10 mb-2 p-3 bg-slate-50 dark:bg-[#1b2229] rounded border border-slate-200 dark:border-slate-700 text-xs space-y-3">
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-500 dark:text-[#9dabb9] mb-1">Sistema</label>
+                                                    <select value={plumbingSettings.system} onChange={(e) => setPlumbingSettings({...plumbingSettings, system: e.target.value})} className="w-full bg-white dark:bg-[#283039] border border-slate-300 dark:border-slate-600 rounded px-2 py-1 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-cyan-500">
+                                                        <option value="COLD">Água</option>
+                                                        <option value="SEWAGE">Esgoto</option>
+                                                    </select>
+                                                </div>
+                                                {tool.id === 'PIPE' && (
+                                                    <div>
+                                                        <label className="block text-xs font-semibold text-slate-500 dark:text-[#9dabb9] mb-1">Material</label>
+                                                        <select value={plumbingSettings.material} onChange={(e) => setPlumbingSettings({...plumbingSettings, material: e.target.value})} className="w-full bg-white dark:bg-[#283039] border border-slate-300 dark:border-slate-600 rounded px-2 py-1 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-cyan-500">
+                                                            <option value="PVC_SOLDAVEL">PVC Soldável</option>
+                                                            <option value="PVC_ROSCAVEL">PVC Roscável</option>
+                                                            <option value="CPVC">CPVC</option>
+                                                            <option value="PPR">PPR</option>
+                                                        </select>
+                                                    </div>
+                                                )}
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-500 dark:text-[#9dabb9] mb-1">Diâmetro (mm)</label>
+                                                    <select value={plumbingSettings.diameter} onChange={(e) => setPlumbingSettings({...plumbingSettings, diameter: parseInt(e.target.value)})} className="w-full bg-white dark:bg-[#283039] border border-slate-300 dark:border-slate-600 rounded px-2 py-1 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-cyan-500">
+                                                        <option value="20">20 mm</option>
+                                                        <option value="25">25 mm</option>
+                                                        <option value="32">32 mm</option>
+                                                        <option value="40">40 mm</option>
+                                                        <option value="50">50 mm</option>
+                                                        {plumbingSettings.system === 'SEWAGE' && <><option value="75">75 mm</option><option value="100">100 mm</option></>}
+                                                    </select>
+                                                </div>
+                                                {tool.id === 'FITTING' && (
+                                                    <div>
+                                                        <label className="block text-xs font-semibold text-slate-500 dark:text-[#9dabb9] mb-1">Tipo Conexão</label>
+                                                        <select value={plumbingSettings.fittingType} onChange={(e) => setPlumbingSettings({...plumbingSettings, fittingType: e.target.value})} className="w-full bg-white dark:bg-[#283039] border border-slate-300 dark:border-slate-600 rounded px-2 py-1 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-cyan-500">
+                                                            <option value="ELBOW_90">Joelho 90°</option>
+                                                            <option value="ELBOW_45">Joelho 45°</option>
+                                                            <option value="CURVE">Curva Longa</option>
+                                                            <option value="TEE">Tê</option>
+                                                            <option value="SLEEVE">Luva</option>
+                                                            <option value="UNION">União</option>
+                                                            <option value="REDUCER">Redução</option>
+                                                        </select>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                        
+                                        {tool.id === 'WIRE' && activeTool === 'WIRE' && (
+                                            <div className="ml-10 mb-2 p-2 bg-slate-50 dark:bg-[#1b2229] rounded border border-slate-200 dark:border-slate-700 text-xs">
+                                                <div className="mb-3 space-y-1">
+                                                    <p className="font-semibold mb-1 dark:text-white">Opções:</p>
+                                                    <label className="flex items-center gap-2 cursor-pointer">
+                                                        <input type="checkbox" checked={wireSettings.hasEarth} onChange={(e) => setWireSettings({...wireSettings, hasEarth: e.target.checked})} className="rounded border-slate-300 dark:border-slate-600 text-yellow-500 focus:ring-yellow-500 w-3 h-3" />
+                                                        <span className="text-slate-700 dark:text-slate-300">Incluir Terra (Amarelo)</span>
+                                                    </label>
+                                                </div>
+                                                <p className="font-semibold mb-1 dark:text-white">Legenda Fios:</p>
+                                                <div className="flex items-center gap-2 mb-1"><div className="w-4 h-0.5 bg-red-500"></div><span className="text-slate-600 dark:text-slate-400">Fase (Vermelho)</span></div>
+                                                <div className="flex items-center gap-2 mb-1"><div className="w-4 h-0.5 bg-blue-500"></div><span className="text-slate-600 dark:text-slate-400">Neutro (Azul)</span></div>
+                                                <div className={`flex items-center gap-2 transition-opacity ${wireSettings.hasEarth ? 'opacity-100' : 'opacity-40'}`}><div className="w-4 h-0.5 bg-yellow-400"></div><span className="text-slate-600 dark:text-slate-400">Terra (Amarelo)</span></div>
+                                            </div>
+                                        )}
+
+                                        {activeTool === tool.id && (tool.id === 'WALL' || tool.id === 'ROOM') && activeLayer === 'FLOOR_PLAN' && (
+                                            <div className="mb-2 ml-10 mr-2 p-2 bg-slate-50 dark:bg-[#1b2229] rounded border border-slate-200 dark:border-slate-700 space-y-2">
+                                                <div><label className="block text-xs text-slate-500 dark:text-[#9dabb9] mb-1">Espessura Parede (m)</label><NumericInput step="0.01" min="0.01" value={defaultWallThickness} onChange={setDefaultWallThickness} className="w-full bg-white dark:bg-[#283039] border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-900 dark:text-white px-2 py-1 focus:ring-1 focus:ring-blue-500 outline-none" /></div>
+                                                {tool.id === 'ROOM' && (
+                                                    <>
+                                                        <div><label className="block text-xs text-slate-500 dark:text-[#9dabb9] mb-1">Largura X (m)</label><NumericInput step="0.1" min="0.5" value={roomWidth} onChange={setRoomWidth} className="w-full bg-white dark:bg-[#283039] border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-900 dark:text-white px-2 py-1 focus:ring-1 focus:ring-blue-500 outline-none" /></div>
+                                                        <div><label className="block text-xs text-slate-500 dark:text-[#9dabb9] mb-1">Comprimento Y (m)</label><NumericInput step="0.1" min="0.5" value={roomHeight} onChange={setRoomHeight} className="w-full bg-white dark:bg-[#283039] border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-900 dark:text-white px-2 py-1 focus:ring-1 focus:ring-blue-500 outline-none" /></div>
+                                                    </>
+                                                )}
+                                            </div>
+                                        )}
+                                    </React.Fragment>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="p-4 flex-1">
+                            <p className="text-slate-500 dark:text-[#9dabb9] text-xs font-semibold uppercase tracking-wider mb-2">Visualização</p>
+                            <div className="flex flex-col gap-1">
+                                <label className="flex items-center gap-3 py-2 cursor-pointer group select-none"><div className="relative flex items-center"><input checked={snapToGrid} onChange={toggleSnap} className="peer h-4 w-4 rounded border-slate-300 dark:border-[#3b4754] bg-transparent text-blue-500 focus:ring-blue-500/20 focus:ring-offset-0 transition-all cursor-pointer" type="checkbox" /></div><span className="text-slate-700 dark:text-white text-sm font-normal group-hover:text-blue-500 transition-colors">Alinhar à Grade</span></label>
+                                <label className="flex items-center gap-3 py-2 cursor-pointer group select-none"><div className="relative flex items-center"><input checked={showMeasures} onChange={toggleMeasures} className="peer h-4 w-4 rounded border-slate-300 dark:border-[#3b4754] bg-transparent text-blue-500 focus:ring-blue-500/20 focus:ring-offset-0 transition-all cursor-pointer" type="checkbox" /></div><span className="text-slate-700 dark:text-white text-sm font-normal group-hover:text-blue-500 transition-colors">Mostrar Medidas</span></label>
+                                {activeLayer === 'FLOOR_PLAN' && (
+                                    <>
+                                        <label className="flex items-center gap-3 py-2 cursor-pointer group select-none"><div className="relative flex items-center"><input checked={showElectricalOverlay} onChange={(e) => setShowElectricalOverlay(e.target.checked)} className="peer h-4 w-4 rounded border-slate-300 dark:border-[#3b4754] bg-transparent text-yellow-500 focus:ring-yellow-500/20 focus:ring-offset-0 transition-all cursor-pointer" type="checkbox" /></div><span className="text-slate-700 dark:text-white text-sm font-normal group-hover:text-yellow-500 transition-colors">Sobrepor Elétrica</span></label>
+                                        <label className="flex items-center gap-3 py-2 cursor-pointer group select-none"><div className="relative flex items-center"><input checked={showPlumbingOverlay} onChange={(e) => setShowPlumbingOverlay(e.target.checked)} className="peer h-4 w-4 rounded border-slate-300 dark:border-[#3b4754] bg-transparent text-cyan-500 focus:ring-cyan-500/20 focus:ring-offset-0 transition-all cursor-pointer" type="checkbox" /></div><span className="text-slate-700 dark:text-white text-sm font-normal group-hover:text-cyan-500 transition-colors">Sobrepor Hidráulica</span></label>
+                                    </>
+                                )}
+                            </div>
+
+                            <div className="mt-4 pt-4 border-t border-slate-200 dark:border-[#283039]">
+                                <p className="text-slate-500 dark:text-[#9dabb9] text-xs font-semibold uppercase tracking-wider mb-2">Tamanho da Grade</p>
+                                <div className="space-y-1"><label className="text-slate-700 dark:text-white text-sm font-normal">Grade (m)</label><NumericInput step="0.1" min="0.1" value={gridSize} onChange={setGridSize} className="w-full bg-slate-100 dark:bg-[#283039] border border-slate-300 dark:border-slate-700 rounded text-sm text-slate-900 dark:text-white px-2 py-1 focus:ring-2 focus:ring-blue-500 outline-none mt-1" /></div>
+                            </div>
+
+                            <div className="mt-4 pt-4 border-t border-slate-200 dark:border-[#283039]">
+                                <p className="text-slate-500 dark:text-[#9dabb9] text-xs font-semibold uppercase tracking-wider mb-2">Rastreamento Polar</p>
+                                <div className="space-y-1"><label className="text-slate-700 dark:text-white text-sm font-normal">Incremento (m)</label><NumericInput step="0.1" min="0.1" value={polarIncrement} onChange={setPolarIncrement} className="w-full bg-slate-100 dark:bg-[#283039] border border-slate-300 dark:border-slate-700 rounded text-sm text-slate-900 dark:text-white px-2 py-1 focus:ring-2 focus:ring-blue-500 outline-none mt-1" /></div>
+                            </div>
+                        </div>
+
+                        <div className="p-4 border-t border-slate-200 dark:border-[#283039]">
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="flex flex-col"><p className="text-xs text-slate-500 dark:text-[#9dabb9]">Escala</p><p className="text-sm font-medium dark:text-white">1:50</p></div>
+                                <div className="flex flex-col"><p className="text-xs text-slate-500 dark:text-[#9dabb9]">Grade</p><p className="text-sm font-medium dark:text-white">{gridSize.toFixed(2)} m</p></div>
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            );
+        };
+
+        // 3. PROPERTIES PANEL
+        const DimensionInput = ({ value, onCommit, label, placeholder, step = "1", unit = "" }) => {
+            const [localValue, setLocalValue] = React.useState(value);
+
+            React.useEffect(() => {
+                setLocalValue(value);
+            }, [value]);
+
+            const handleCommit = () => {
+                if (localValue === '' || localValue === placeholder) return;
+                const num = parseFloat(localValue);
+                if (!isNaN(num) && num > 0) {
+                    onCommit(num);
+                } else {
+                    setLocalValue(value); 
+                }
+            };
+
+            return (
+                <div className="space-y-1">
+                    <label className="text-xs text-slate-500 dark:text-[#9dabb9]">{label} {unit && `(${unit})`}</label>
+                    <input type="number" step={step} placeholder={placeholder} value={localValue} onChange={(e) => setLocalValue(e.target.value)} onBlur={handleCommit} onKeyDown={(e) => { if(e.key === 'Enter') { handleCommit(); e.target.blur(); } }} className="w-full bg-slate-100 dark:bg-[#283039] border border-slate-300 dark:border-slate-700 rounded text-sm text-slate-900 dark:text-white px-2 py-1 focus:ring-2 focus:ring-blue-500 outline-none" />
+                </div>
+            );
+        };
+
+        const PropertiesPanel = ({ selection, onDelete, onUpdate }) => {
+            const { walls, doors, windows, wires, symbols, pipes, fittings, valves, points } = selection;
+            const totalSelected = walls.length + doors.length + windows.length + wires.length + symbols.length + pipes.length + fittings.length + valves.length + points.length;
+            
+            if (totalSelected === 0) return null;
+
+            const cmToPx = (cm) => (cm / 100) * SCALE_PX_PER_METER;
+            const pxToM = (px) => parseFloat((px / SCALE_PX_PER_METER).toFixed(3));
+            const mToPx = (m) => m * SCALE_PX_PER_METER;
+            const mixedSelection = (walls.length > 0 && (doors.length > 0 || windows.length > 0 || wires.length > 0 || pipes.length > 0));
+            const commonThickness = walls.length > 0 && walls.every(w => w.thickness === walls[0].thickness) ? pxToM(walls[0].thickness) : '';
+            const singleWall = walls.length === 1 ? walls[0] : null;
+            const singleWallLength = singleWall ? (distance(singleWall.start, singleWall.end) / SCALE_PX_PER_METER).toFixed(2) : '';
+            const allHidden = walls.length > 0 && walls.every(w => w.hideLabel);
+
+            return (
+                <div className="absolute top-6 right-6 w-72 bg-white dark:bg-[#111418] rounded-xl shadow-2xl border border-slate-200 dark:border-[#283039] overflow-hidden hidden md:block z-30">
+                    <div className="px-4 py-3 bg-slate-50 dark:bg-[#1b2229] border-b border-slate-200 dark:border-[#283039] flex justify-between items-center">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#9dabb9]">Propriedades ({totalSelected})</h3>
+                        <span className="material-symbols-outlined text-base text-slate-400 cursor-pointer hover:text-red-500" onClick={onDelete}>delete</span>
+                    </div>
+                    
+                    <div className="p-4 space-y-4 overflow-y-auto max-h-[80vh]">
+                        {mixedSelection && <div className="text-sm text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-900/20 p-2 rounded">Vários tipos de objetos selecionados.</div>}
+
+                        {walls.length > 0 && (
+                            <div className="space-y-4">
+                                <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800"><span className="material-symbols-outlined text-blue-500 text-sm">rectangle</span><span className="text-sm font-semibold dark:text-white">Paredes ({walls.length})</span></div>
+                                <div className="space-y-3">
+                                    <DimensionInput label="Comprimento" unit="m" value={singleWallLength} placeholder={!singleWall ? "Vários" : ""} step="0.01" onCommit={(val) => { if (singleWall) { const newPx = val * SCALE_PX_PER_METER; const updated = resizeWall(singleWall, newPx); onUpdate('WALL', singleWall.id, { end: updated.end }); } }} />
+                                    <DimensionInput label="Espessura" unit="m" value={commonThickness} placeholder={commonThickness === '' ? "Vários" : ""} step="0.01" onCommit={(val) => { const newPx = mToPx(val); walls.forEach(w => onUpdate('WALL', w.id, { thickness: newPx })); }} />
+                                    <label className="flex items-center gap-2 cursor-pointer select-none"><input type="checkbox" checked={allHidden} onChange={(e) => { walls.forEach(w => onUpdate('WALL', w.id, { hideLabel: e.target.checked })); }} className="rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-[#283039] text-blue-500 focus:ring-blue-500" /><span className="text-sm text-slate-700 dark:text-white">Ocultar Medida</span></label>
+                                </div>
+                            </div>
+                        )}
+
+                        {(pipes.length > 0 || fittings.length > 0 || valves.length > 0 || points.length > 0) && (
+                            <div className="space-y-4 pt-2">
+                                <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800"><span className="material-symbols-outlined text-cyan-500 text-sm">water_pump</span><span className="text-sm font-semibold dark:text-white">Hidráulica</span></div>
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-500 dark:text-[#9dabb9] mb-1">Diâmetro (mm)</label>
+                                    <select onChange={(e) => { const d = parseInt(e.target.value); pipes.forEach(p => onUpdate('PIPE', p.id, { diameter: d })); fittings.forEach(f => onUpdate('FITTING', f.id, { diameter: d })); valves.forEach(v => onUpdate('VALVE', v.id, { diameter: d })); points.forEach(p => onUpdate('POINT', p.id, { diameter: d })); }} className="w-full bg-slate-100 dark:bg-[#283039] border border-slate-300 dark:border-slate-700 rounded text-sm text-slate-900 dark:text-white px-2 py-1 outline-none" defaultValue="">
+                                        <option value="" disabled>Alterar diâmetro...</option><option value="20">20 mm</option><option value="25">25 mm</option><option value="32">32 mm</option><option value="40">40 mm</option><option value="50">50 mm</option><option value="75">75 mm</option><option value="100">100 mm</option>
+                                    </select>
+                                </div>
+                                {pipes.length > 0 && (
+                                    <>
+                                        <div><label className="block text-xs font-semibold text-slate-500 dark:text-[#9dabb9] mb-1">Sistema</label><select onChange={(e) => pipes.forEach(p => onUpdate('PIPE', p.id, { system: e.target.value }))} className="w-full bg-slate-100 dark:bg-[#283039] border border-slate-300 dark:border-slate-700 rounded text-sm text-slate-900 dark:text-white px-2 py-1 outline-none" defaultValue=""><option value="" disabled>Alterar sistema...</option><option value="COLD">Água</option><option value="SEWAGE">Esgoto</option></select></div>
+                                        <div><label className="block text-xs font-semibold text-slate-500 dark:text-[#9dabb9] mb-1">Material</label><select onChange={(e) => pipes.forEach(p => onUpdate('PIPE', p.id, { material: e.target.value }))} className="w-full bg-slate-100 dark:bg-[#283039] border border-slate-300 dark:border-slate-700 rounded text-sm text-slate-900 dark:text-white px-2 py-1 outline-none" defaultValue=""><option value="" disabled>Alterar material...</option><option value="PVC_SOLDAVEL">PVC Soldável</option><option value="PVC_ROSCAVEL">PVC Roscável</option><option value="CPVC">CPVC</option><option value="PPR">PPR</option></select></div>
+                                    </>
+                                )}
+                                {(fittings.length > 0 || valves.length > 0 || points.length > 0) && (
+                                    <div className="space-y-2"><label className="text-xs text-slate-500 dark:text-[#9dabb9]">Rotação</label><div className="flex gap-2"><button onClick={() => { fittings.forEach(f => onUpdate('FITTING', f.id, { rotation: (f.rotation - 45) % 360 })); valves.forEach(v => onUpdate('VALVE', v.id, { rotation: (v.rotation - 45) % 360 })); points.forEach(p => onUpdate('POINT', p.id, { rotation: (p.rotation - 45) % 360 })); }} className="flex-1 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] py-1 rounded">-45°</button><button onClick={() => { fittings.forEach(f => onUpdate('FITTING', f.id, { rotation: (f.rotation + 45) % 360 })); valves.forEach(v => onUpdate('VALVE', v.id, { rotation: (v.rotation + 45) % 360 })); points.forEach(p => onUpdate('POINT', p.id, { rotation: (p.rotation + 45) % 360 })); }} className="flex-1 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] py-1 rounded">+45°</button></div></div>
+                                )}
+                            </div>
+                        )}
+
+                        {(wires.length > 0 || symbols.length > 0) && (
+                            <div className="space-y-4 pt-2">
+                                <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800"><span className="material-symbols-outlined text-yellow-500 text-sm">bolt</span><span className="text-sm font-semibold dark:text-white">Elétrica ({wires.length + symbols.length})</span></div>
+                                {symbols.length > 0 && <div className="space-y-2"><label className="text-xs text-slate-500 dark:text-[#9dabb9]">Rotação</label><div className="flex gap-2"><button onClick={() => symbols.forEach(s => onUpdate('SYMBOL', s.id, { rotation: (s.rotation - 45) % 360 }))} className="flex-1 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] py-1 rounded">-45°</button><button onClick={() => symbols.forEach(s => onUpdate('SYMBOL', s.id, { rotation: (s.rotation + 45) % 360 }))} className="flex-1 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] py-1 rounded">+45°</button></div></div>}
+                            </div>
+                        )}
+
+                        {(doors.length > 0 || windows.length > 0) && (
+                            <div className="space-y-4 pt-2">
+                                <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800"><span className="material-symbols-outlined text-blue-500 text-sm">door_front</span><span className="text-sm font-semibold dark:text-white">Aberturas ({doors.length + windows.length})</span></div>
+                                <DimensionInput label="Largura" unit="cm" value="" placeholder="Alterar largura..." step="1" onCommit={(val) => { const px = cmToPx(val); doors.forEach(d => onUpdate('DOOR', d.id, { width: px })); windows.forEach(w => onUpdate('WINDOW', w.id, { width: px })); }} />
+                                {doors.length > 0 && (
+                                    <div className="grid grid-cols-2 gap-2 mt-2">
+                                        <button onClick={() => { doors.forEach(d => { onUpdate('DOOR', d.id, { openDirection: d.openDirection === 'LEFT' ? 'RIGHT' : 'LEFT' }); }) }} className="flex items-center justify-center gap-1 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] py-2 rounded text-xs text-slate-700 dark:text-white transition-colors"><span className="material-symbols-outlined text-sm">flip</span>Horizontal</button>
+                                        <button onClick={() => { doors.forEach(d => { onUpdate('DOOR', d.id, { invert: !d.invert }); }) }} className="flex items-center justify-center gap-1 bg-slate-100 dark:bg-[#283039] hover:bg-slate-200 dark:hover:bg-[#3b4754] py-2 rounded text-xs text-slate-700 dark:text-white transition-colors"><span className="material-symbols-outlined text-sm rotate-90">flip</span>Vertical</button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="pt-4 border-t border-slate-200 dark:border-[#283039]">
+                            <button onClick={onDelete} className="w-full text-red-500 text-xs font-bold uppercase tracking-wide hover:text-white flex items-center justify-center gap-2 bg-red-50 dark:bg-red-900/10 px-4 py-2 rounded hover:bg-red-500 transition-colors">Excluir Seleção</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // 4. EDITOR CANVAS
+        const EditorCanvas = ({
+            walls, doors, windows, wires, symbols, pipes, fittings, valves, points,
+            tool, activeLayer, selectedIds, snapToGrid, showMeasures, polarIncrement,
+            defaultWallThickness, gridSize, onWallAdd, onDoorAdd, onWindowAdd,
+            onWireAdd, onSymbolAdd, onSymbolUpdate, onPipeAdd, onPlumbingItemAdd, onPlumbingItemUpdate,
+            onSelect, onWallUpdate, onBatchWallUpdate, onNodeDrag, onNodeDragEnd, onRoomAdd, onPropertyUpdate,
+            wireSettings, plumbingSettings, showElectricalOverlay, showPlumbingOverlay
+        }) => {
+            const svgRef = React.useRef(null);
+            const [drawingStart, setDrawingStart] = React.useState(null);
+            const [currentMousePos, setCurrentMousePos] = React.useState(null);
+            const [activeNodeOriginalPos, setActiveNodeOriginalPos] = React.useState(null);
+            const [itemDragState, setItemDragState] = React.useState(null);
+            const [roomMoveState, setRoomMoveState] = React.useState(null);
+            const [zoom, setZoom] = React.useState(1);
+            const [pan, setPan] = React.useState({ x: 0, y: 0 });
+            const [hoveredWallId, setHoveredWallId] = React.useState(null);
+
+            const gridPx = gridSize * SCALE_PX_PER_METER;
+            const isElectricalVisible = activeLayer === 'ELECTRICAL' || (activeLayer === 'FLOOR_PLAN' && showElectricalOverlay);
+            const isPlumbingVisible = activeLayer === 'PLUMBING' || (activeLayer === 'FLOOR_PLAN' && showPlumbingOverlay);
+
+            const totalWallLength = React.useMemo(() => {
+                const totalPx = walls.reduce((acc, wall) => acc + distance(wall.start, wall.end), 0);
+                return totalPx / SCALE_PX_PER_METER;
+            }, [walls]);
+
+            const wireStats = React.useMemo(() => {
+                let red = 0, blue = 0, yellow = 0;
+                wires.forEach(w => {
+                    const len = distance(w.start, w.end) / SCALE_PX_PER_METER;
+                    if (w.hasPhase) red += len;
+                    if (w.hasNeutral) blue += len;
+                    if (w.hasEarth) yellow += len;
+                });
+                return { red, blue, yellow };
+            }, [wires]);
+
+            const symbolCounts = React.useMemo(() => {
+                const counts = { SWITCH: 0, SOCKET: 0, SOCKET_SWITCH: 0, LAMP: 0 };
+                symbols.forEach(s => { if (counts[s.type] !== undefined) counts[s.type]++; });
+                return counts;
+            }, [symbols]);
+
+            const getPlumbingLabel = (key) => {
+                const map = { 'ELBOW_90': 'Joelho 90°', 'ELBOW_45': 'Joelho 45°', 'CURVE': 'Curva Longa', 'TEE': 'Tê', 'SLEEVE': 'Luva', 'UNION': 'União', 'REDUCER': 'Redução', 'GATE': 'Reg. Gaveta', 'PRESSURE': 'Reg. Pressão', 'GENERAL': 'Reg. Geral', 'CHECK': 'Válv. Retenção', 'SHOWER': 'Chuveiro', 'KITCHEN_FAUCET': 'Torn. Cozinha', 'BATH_FAUCET': 'Torn. Banheiro', 'BIDET': 'Ducha Hig.', 'LAUNDRY': 'Tanque', 'WASHING_MACHINE': 'Máq. Lavar' };
+                return map[key] || key;
+            };
+
+            const formatMaterial = (mat) => {
+                const map = { 'PVC_SOLDAVEL': 'PVC Soldável', 'PVC_ROSCAVEL': 'PVC Roscável', 'CPVC': 'CPVC', 'PPR': 'PPR', 'DEFAULT_SEWAGE': 'PVC Esgoto', 'DEFAULT_COLD': 'PVC Soldável' };
+                return map[mat] || mat;
+            };
+
+            const plumbingBOM = React.useMemo(() => {
+                const data = { COLD: [], SEWAGE: [] };
+                const addToBOM = (system, key, item) => {
+                    const list = data[system];
+                    const existing = list.find(i => i.name === item.name && i.diameter === item.diameter && i.material === item.material);
+                    if (existing) { existing.quantity += item.quantity; } else { list.push(item); }
+                };
+                pipes.forEach(p => {
+                    const sys = p.system === 'SEWAGE' ? 'SEWAGE' : 'COLD';
+                    addToBOM(sys, `PIPE_${p.material}_${p.diameter}`, { name: 'Tubulação', material: p.material, diameter: p.diameter, quantity: distance(p.start, p.end) / SCALE_PX_PER_METER, unit: 'm', typeOrder: 0 });
+                });
+                const processItem = (item) => {
+                    const sys = (item.system === 'SEWAGE' || (item.diameter >= 75)) ? 'SEWAGE' : 'COLD';
+                    const defaultMat = sys === 'SEWAGE' ? 'DEFAULT_SEWAGE' : 'DEFAULT_COLD';
+                    addToBOM(sys, `${item.subtype}_${item.diameter}`, { name: getPlumbingLabel(item.subtype), material: defaultMat, diameter: item.diameter, quantity: 1, unit: 'un', typeOrder: 1 });
+                };
+                fittings.forEach(processItem); valves.forEach(processItem); points.forEach(processItem);
+                const sortFn = (a, b) => { if (a.typeOrder !== b.typeOrder) return a.typeOrder - b.typeOrder; return a.name.localeCompare(b.name); };
+                data.COLD.sort(sortFn); data.SEWAGE.sort(sortFn);
+                return data;
+            }, [pipes, fittings, valves, points]);
+
+            const getSystemColor = (system) => {
+                switch(system) { case 'COLD': return '#0ea5e9'; case 'HOT': return '#f97316'; case 'SEWAGE': return '#854d0e'; case 'RAIN': return '#06b6d4'; default: return '#64748b'; }
+            };
+
+            const getPipeWidth = (diameter) => (diameter / 1000) * SCALE_PX_PER_METER;
+
+            const performZoom = (deltaY, cursorX, cursorY) => {
+                const scaleFactor = 1.1;
+                const direction = deltaY > 0 ? -1 : 1;
+                let newZoom = direction > 0 ? zoom * scaleFactor : zoom / scaleFactor;
+                newZoom = Math.max(0.1, Math.min(newZoom, 5));
+                const worldX = (cursorX - pan.x) / zoom;
+                const worldY = (cursorY - pan.y) / zoom;
+                const newPanX = cursorX - (worldX * newZoom);
+                const newPanY = cursorY - (worldY * newZoom);
+                setZoom(newZoom);
+                setPan({ x: newPanX, y: newPanY });
+            };
+
+            React.useEffect(() => {
+                const svg = svgRef.current;
+                if (!svg) return;
+                const onWheel = (e) => {
+                    if (!e.ctrlKey && !e.metaKey) e.preventDefault();
+                    const rect = svg.getBoundingClientRect();
+                    performZoom(e.deltaY, e.clientX - rect.left, e.clientY - rect.top);
+                };
+                svg.addEventListener('wheel', onWheel, { passive: false });
+                return () => svg.removeEventListener('wheel', onWheel);
+            }, [zoom, pan]);
+
+            const zoomIn = () => svgRef.current && performZoom(-100, svgRef.current.clientWidth / 2, svgRef.current.clientHeight / 2);
+            const zoomOut = () => svgRef.current && performZoom(100, svgRef.current.clientWidth / 2, svgRef.current.clientHeight / 2);
+            const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
+
+            const getMousePos = (e) => {
+                if (!svgRef.current) return { x: 0, y: 0 };
+                const rect = svgRef.current.getBoundingClientRect();
+                return { x: (e.clientX - rect.left - pan.x) / zoom, y: (e.clientY - rect.top - pan.y) / zoom };
+            };
+
+            const findNearestWall = (p) => {
+                let nearest = null; let minDiff = 20 / zoom;
+                walls.forEach(wall => {
+                    const proj = projectPointOnLine(p, wall.start, wall.end);
+                    if (proj.dist < minDiff) { minDiff = proj.dist; nearest = { wall, dist: proj.dist, t: proj.t }; }
+                });
+                return nearest;
+            };
+
+            const findNearestNode = (p) => {
+                if (activeLayer !== 'FLOOR_PLAN') return null;
+                const threshold = 10 / zoom;
+                for (const wall of walls) { if (distance(p, wall.start) < threshold) return wall.start; if (distance(p, wall.end) < threshold) return wall.end; }
+                return null;
+            };
+
+            const findNearestWireNode = (p) => {
+                if (activeLayer !== 'ELECTRICAL') return null;
+                const threshold = 10 / zoom;
+                for (const wire of wires) { if (distance(p, wire.start) < threshold) return wire.start; if (distance(p, wire.end) < threshold) return wire.end; }
+                return null;
+            };
+            const findNearestPipeNode = (p) => {
+                if (activeLayer !== 'PLUMBING') return null;
+                const threshold = 10 / zoom;
+                for (const pipe of pipes) { if (distance(p, pipe.start) < threshold) return pipe.start; if (distance(p, pipe.end) < threshold) return pipe.end; }
+                return null;
+            };
+
+            const findItemAtPos = (p) => {
+                const threshold = 15 / zoom;
+                if (isPlumbingVisible) {
+                    for (const f of fittings) { if (distance(p, f.position) < threshold) return { type: 'PLUMBING_ITEM', subtype: 'FITTING', item: f }; }
+                    for (const v of valves) { if (distance(p, v.position) < threshold) return { type: 'PLUMBING_ITEM', subtype: 'VALVE', item: v }; }
+                    for (const pt of points) { if (distance(p, pt.position) < threshold) return { type: 'PLUMBING_ITEM', subtype: 'POINT', item: pt }; }
+                }
+                if (isElectricalVisible) {
+                    for (const s of symbols) { if (distance(p, s.position) < threshold) return { type: 'SYMBOL', item: s }; }
+                }
+                if (activeLayer === 'FLOOR_PLAN') {
+                    for (const door of doors) {
+                        const wall = walls.find(w => w.id === door.wallId); if (!wall) continue;
+                        const ratio = door.distFromStart / distance(wall.start, wall.end);
+                        const center = { x: wall.start.x + (wall.end.x - wall.start.x) * ratio, y: wall.start.y + (wall.end.y - wall.start.y) * ratio };
+                        if (distance(p, center) < threshold) return { type: 'DOOR', item: door };
+                    }
+                    for (const win of windows) {
+                        const wall = walls.find(w => w.id === win.wallId); if (!wall) continue;
+                        const ratio = win.distFromStart / distance(wall.start, wall.end);
+                        const center = { x: wall.start.x + (wall.end.x - wall.start.x) * ratio, y: wall.start.y + (wall.end.y - wall.start.y) * ratio };
+                        if (distance(p, center) < threshold) return { type: 'WINDOW', item: win };
+                    }
+                }
+                return null;
+            };
+
+            const getConnectedWalls = (startPoint) => {
+                const threshold = 0.1; const connectedWalls = []; const visitedWallIds = new Set();
+                const initialWalls = walls.filter(w => distance(w.start, startPoint) < threshold || distance(w.end, startPoint) < threshold);
+                const queue = [...initialWalls];
+                initialWalls.forEach(w => visitedWallIds.add(w.id));
+                connectedWalls.push(...initialWalls);
+                let head = 0;
+                while(head < queue.length){
+                    const currentWall = queue[head++];
+                    const neighbors = walls.filter(w => !visitedWallIds.has(w.id) && (distance(w.start, currentWall.start) < threshold || distance(w.start, currentWall.end) < threshold || distance(w.end, currentWall.start) < threshold || distance(w.end, currentWall.end) < threshold));
+                    neighbors.forEach(w => { visitedWallIds.add(w.id); connectedWalls.push(w); queue.push(w); });
+                }
+                return connectedWalls;
+            };
+
+            const getOffsetPoints = (start, end, offset) => {
+                const dx = end.x - start.x; const dy = end.y - start.y;
+                const len = Math.sqrt(dx * dx + dy * dy);
+                if (len === 0) return { start, end };
+                const ux = dx / len; const uy = dy / len;
+                return { start: { x: start.x - uy * offset, y: start.y + ux * offset }, end: { x: end.x - uy * offset, y: end.y + ux * offset } };
+            };
+
+            const handleMouseDown = (e) => {
+                if (e.button === 1) { e.preventDefault(); return; }
+                const pos = getMousePos(e);
+                let snapped = snapPoint(pos, snapToGrid, gridPx);
+                const existingNode = findNearestNode(pos);
+                if (existingNode && activeLayer === 'FLOOR_PLAN') snapped = existingNode;
+                const wireNode = findNearestWireNode(pos);
+                if (wireNode && activeLayer === 'ELECTRICAL') snapped = wireNode;
+                const pipeNode = findNearestPipeNode(pos);
+                if (pipeNode && activeLayer === 'PLUMBING') snapped = pipeNode;
+
+                if (tool === 'SELECT') {
+                    if (activeLayer === 'FLOOR_PLAN') {
+                        const node = findNearestNode(pos);
+                        if (node) { setActiveNodeOriginalPos(node); return; }
+                    }
+                    const itemHit = findItemAtPos(pos);
+                    if (itemHit) {
+                        onSelect([itemHit.item.id], e.ctrlKey || e.metaKey);
+                        if (itemHit.type === 'SYMBOL') { setItemDragState({ type: 'SYMBOL', id: itemHit.item.id, startMouse: pos, startPos: itemHit.item.position }); }
+                        else if (itemHit.type === 'PLUMBING_ITEM') { setItemDragState({ type: 'PLUMBING_ITEM', subtype: itemHit.subtype, id: itemHit.item.id, startMouse: pos, startPos: itemHit.item.position }); }
+                        else { setItemDragState({ type: itemHit.type, id: itemHit.item.id, wallId: itemHit.item.wallId, startDist: itemHit.item.distFromStart, startMouse: pos }); }
+                        return;
+                    }
+                    if (e.target === svgRef.current) onSelect([], false);
+                } else if (tool === 'MOVE_ROOM' && activeLayer === 'FLOOR_PLAN') {
+                    if (roomMoveState) {
+                        const deltaX = snapped.x - roomMoveState.basePoint.x; const deltaY = snapped.y - roomMoveState.basePoint.y;
+                        const updatedWalls = roomMoveState.walls.map(w => ({ ...w, start: { x: w.start.x + deltaX, y: w.start.y + deltaY }, end: { x: w.end.x + deltaX, y: w.end.y + deltaY } }));
+                        onBatchWallUpdate(updatedWalls); setRoomMoveState(null); setCurrentMousePos(null);
+                    } else {
+                        const node = findNearestNode(pos);
+                        if (node) { const connected = getConnectedWalls(node); if (connected.length > 0) { setRoomMoveState({ basePoint: node, walls: connected }); setCurrentMousePos(node); } }
+                    }
+                } else if (['WALL', 'WIRE', 'PIPE'].includes(tool)) {
+                    setDrawingStart(snapped); setCurrentMousePos(snapped); onSelect([], false);
+                } else if ((tool === 'DOOR' || tool === 'WINDOW') && activeLayer === 'FLOOR_PLAN') {
+                    const hit = findNearestWall(pos);
+                    if (hit) {
+                        const wallLength = distance(hit.wall.start, hit.wall.end); const distFromStart = hit.t * wallLength;
+                        const width = tool === 'DOOR' ? 0.8 * SCALE_PX_PER_METER : 1.2 * SCALE_PX_PER_METER;
+                        if (tool === 'DOOR') onDoorAdd({ id: Date.now().toString(), type: 'DOOR', wallId: hit.wall.id, distFromStart, width, openDirection: 'RIGHT', invert: false });
+                        else onWindowAdd({ id: Date.now().toString(), type: 'WINDOW', wallId: hit.wall.id, distFromStart, width });
+                    }
+                } else if (tool === 'ROOM' && activeLayer === 'FLOOR_PLAN') {
+                    onRoomAdd(snapped);
+                } else if (['SWITCH', 'SOCKET', 'SOCKET_SWITCH', 'LAMP'].includes(tool) && activeLayer === 'ELECTRICAL') {
+                    const hit = findNearestWall(pos); let rotation = 0; let finalPos = snapped;
+                    if (tool !== 'LAMP' && hit) { finalPos = projectPointOnLine(pos, hit.wall.start, hit.wall.end).point; rotation = getAngle(hit.wall.start, hit.wall.end) + 90; }
+                    onSymbolAdd({ id: Date.now().toString(), type: tool, position: finalPos, rotation });
+                } else if (['FITTING', 'VALVE', 'POINT'].includes(tool) && activeLayer === 'PLUMBING') {
+                    let rotation = 0; const hit = findNearestWall(pos); if (hit) rotation = getAngle(hit.wall.start, hit.wall.end) + 90;
+                    if (tool === 'FITTING') onPlumbingItemAdd({ id: Date.now().toString(), type: 'FITTING', subtype: plumbingSettings.fittingType, position: snapped, rotation, diameter: plumbingSettings.diameter, system: plumbingSettings.system });
+                    else if (tool === 'VALVE') onPlumbingItemAdd({ id: Date.now().toString(), type: 'VALVE', subtype: plumbingSettings.valveType, position: snapped, rotation, diameter: plumbingSettings.diameter, installation: 'EMBEDDED' });
+                    else if (tool === 'POINT') onPlumbingItemAdd({ id: Date.now().toString(), type: 'POINT', subtype: plumbingSettings.pointType, position: snapped, rotation, diameter: plumbingSettings.diameter, waterType: plumbingSettings.system === 'HOT' ? 'HOT' : 'COLD' });
+                }
+            };
+
+            const handleMouseMove = (e) => {
+                const rawPos = getMousePos(e); let effectivePos = snapPoint(rawPos, snapToGrid, gridPx);
+                if (activeLayer === 'FLOOR_PLAN') { const node = findNearestNode(rawPos); if (node) effectivePos = node; }
+                if (activeLayer === 'ELECTRICAL' && tool === 'WIRE') { const node = findNearestWireNode(rawPos); if (node) effectivePos = node; }
+                if (activeLayer === 'PLUMBING' && tool === 'PIPE') { const node = findNearestPipeNode(rawPos); if (node) effectivePos = node; }
+                setCurrentMousePos(effectivePos);
+
+                if (activeNodeOriginalPos && activeLayer === 'FLOOR_PLAN') {
+                    if (effectivePos.x !== activeNodeOriginalPos.x || effectivePos.y !== activeNodeOriginalPos.y) { onNodeDrag(activeNodeOriginalPos, effectivePos); setActiveNodeOriginalPos(effectivePos); } return;
+                }
+                if (itemDragState) {
+                    if (itemDragState.type === 'SYMBOL') onSymbolUpdate(itemDragState.id, effectivePos);
+                    else if (itemDragState.type === 'PLUMBING_ITEM') onPlumbingItemUpdate(itemDragState.subtype, itemDragState.id, effectivePos);
+                    else {
+                        const wall = walls.find(w => w.id === itemDragState.wallId);
+                        if (wall) {
+                            const proj = projectPointOnLine(rawPos, wall.start, wall.end); const wallLen = distance(wall.start, wall.end);
+                            const newDist = proj.t * wallLen; const margin = 10; const clampedDist = Math.max(margin, Math.min(wallLen - margin, newDist));
+                            onPropertyUpdate(itemDragState.type, itemDragState.id, { distFromStart: clampedDist });
+                        }
+                    }
+                }
+                if ((tool === 'DOOR' || tool === 'WINDOW') && activeLayer === 'FLOOR_PLAN') { const hit = findNearestWall(rawPos); setHoveredWallId(hit ? hit.wall.id : null); }
+            };
+
+            const handleMouseUp = () => {
+                if (activeNodeOriginalPos) { onNodeDragEnd(); setActiveNodeOriginalPos(null); }
+                if (itemDragState) { setItemDragState(null); }
+                if (tool === 'WALL' && drawingStart && currentMousePos && activeLayer === 'FLOOR_PLAN') {
+                    if (distance(drawingStart, currentMousePos) > 5) onWallAdd({ id: Date.now().toString(), type: 'WALL', start: drawingStart, end: currentMousePos, thickness: defaultWallThickness * SCALE_PX_PER_METER, hideLabel: false });
+                    setDrawingStart(null); setCurrentMousePos(null);
+                }
+                if (tool === 'WIRE' && drawingStart && currentMousePos && activeLayer === 'ELECTRICAL') {
+                    if (distance(drawingStart, currentMousePos) > 5) onWireAdd({ id: Date.now().toString(), type: 'WIRE', start: drawingStart, end: currentMousePos, hasPhase: true, hasNeutral: true, hasEarth: true });
+                    setDrawingStart(null); setCurrentMousePos(null);
+                }
+                if (tool === 'PIPE' && drawingStart && currentMousePos && activeLayer === 'PLUMBING') {
+                    if (distance(drawingStart, currentMousePos) > 5) onPipeAdd({ id: Date.now().toString(), type: 'PIPE', start: drawingStart, end: currentMousePos, system: 'COLD', material: 'PVC_SOLDAVEL', diameter: 25 });
+                    setDrawingStart(null); setCurrentMousePos(null);
+                }
+            };
+
+            const handleDoubleClick = (e) => {
+                const pos = getMousePos(e); const itemHit = findItemAtPos(pos);
+                if (itemHit && itemHit.type === 'DOOR') {
+                    const door = itemHit.item; let newDir = door.openDirection; let newInvert = door.invert;
+                    if (newDir === 'RIGHT' && !newInvert) { newDir = 'LEFT'; } else if (newDir === 'LEFT' && !newInvert) { newDir = 'RIGHT'; newInvert = true; } else if (newDir === 'RIGHT' && newInvert) { newDir = 'LEFT'; } else { newDir = 'RIGHT'; newInvert = false; }
+                    onPropertyUpdate('DOOR', door.id, { openDirection: newDir, invert: newInvert });
+                }
+                if (itemHit && itemHit.type === 'SYMBOL') onPropertyUpdate('SYMBOL', itemHit.item.id, { rotation: (itemHit.item.rotation + 45) % 360 });
+                if (itemHit && itemHit.type === 'PLUMBING_ITEM') onPropertyUpdate(itemHit.subtype, itemHit.item.id, { rotation: (itemHit.item.rotation + 45) % 360 });
+            };
+
+            const renderSymbol = (s, isSelected) => {
+                const size = 20; const color = isSelected ? '#eab308' : (activeLayer === 'ELECTRICAL' ? '#f59e0b' : '#94a3b8');
+                return (
+                    <g key={s.id} transform={`translate(${s.position.x}, ${s.position.y}) rotate(${s.rotation})`} onClick={(e) => { e.stopPropagation(); if (tool === 'SELECT') onSelect([s.id], e.ctrlKey || e.metaKey); }} className="cursor-pointer hover:opacity-80">
+                        <circle r={size} fill="transparent" />
+                        {s.type === 'LAMP' && <g stroke={color} strokeWidth="2" fill="none"><circle r={10} /><line x1="-7" y1="-7" x2="7" y2="7" /><line x1="7" y1="-7" x2="-7" y2="7" /></g>}
+                        {s.type === 'SWITCH' && <g><circle r={8} stroke={color} strokeWidth="2" fill={isSelected ? "#fef08a" : "white"} /></g>}
+                        {s.type === 'SOCKET' && <g><path d="M -10 -5 L 10 -5 L 0 10 Z" stroke={color} strokeWidth="2" fill={isSelected ? "#fef08a" : "white"} /><line x1="-4" y1="-1" x2="-4" y2="4" stroke={color} strokeWidth="2" /><line x1="4" y1="-1" x2="4" y2="4" stroke={color} strokeWidth="2" /></g>}
+                        {s.type === 'SOCKET_SWITCH' && <g><circle r={8} cx="-6" stroke={color} strokeWidth="2" fill="white" /><path d="M 4 -5 L 14 -5 L 9 8 Z" stroke={color} strokeWidth="2" fill="white" /></g>}
+                    </g>
+                );
+            };
+
+            const renderPlumbingItem = (item, type, isSelected) => {
+                const color = isSelected ? '#eab308' : getSystemColor(item.system || item.waterType || 'COLD'); const rot = item.rotation || 0; const size = 15;
+                return (
+                    <g key={item.id} transform={`translate(${item.position.x}, ${item.position.y}) rotate(${rot})`} onClick={(e) => { e.stopPropagation(); if (tool === 'SELECT') onSelect([item.id], e.ctrlKey || e.metaKey); }} className="cursor-pointer hover:opacity-80">
+                        <circle r={size} fill="transparent" />
+                        {type === 'FITTING' && <g fill={color}>{item.subtype === 'ELBOW_90' && <path d="M -5 -5 L 5 -5 L 5 5 L -5 5 Z" />}{item.subtype === 'TEE' && <path d="M -8 -4 L 8 -4 L 8 4 L 0 4 L 0 10 L -4 10 L -4 4 L -8 4 Z" />}{item.subtype === 'SLEEVE' && <rect x="-8" y="-4" width="16" height="8" rx="2" />}{['ELBOW_45', 'CURVE', 'UNION', 'REDUCER'].includes(item.subtype) && <circle r={5} />}</g>}
+                        {type === 'VALVE' && <g stroke={color} strokeWidth="2" fill="none"><path d="M -8 -5 L 8 5 L 8 -5 L -8 5 Z" fill="white" />{item.subtype === 'CHECK' && <line x1="0" y1="-8" x2="0" y2="8" strokeWidth="2"/>}</g>}
+                        {type === 'POINT' && <g><circle r={8} stroke={color} strokeWidth="2" fill="white" /><text x="0" y="3" textAnchor="middle" fontSize="8" fill={color} fontWeight="bold">{item.subtype === 'SHOWER' ? 'S' : item.subtype === 'KITCHEN_FAUCET' ? 'K' : item.subtype === 'BATH_FAUCET' ? 'B' : 'P'}</text></g>}
+                    </g>
+                );
+            };
+
+            return (
+                <div id="editor-canvas-container" className="flex-1 relative bg-background-light dark:bg-[#1e2329] overflow-hidden cursor-crosshair h-full w-full transition-colors">
+                    <div className="absolute inset-0 grid-canvas opacity-30 pointer-events-none" style={{ backgroundPosition: `${pan.x}px ${pan.y}px`, backgroundSize: `${gridPx * 2 * zoom}px ${gridPx * 2 * zoom}px` }}></div>
+                    <div className="absolute inset-0 grid-canvas-sub opacity-10 pointer-events-none" style={{ backgroundPosition: `${pan.x}px ${pan.y}px`, backgroundSize: `${gridPx * zoom}px ${gridPx * zoom}px` }}></div>
+                    <svg ref={svgRef} className="w-full h-full absolute inset-0 outline-none block touch-none" onMouseDown={handleMouseDown} onMouseMove={handleMouseMove} onMouseUp={handleMouseUp} onMouseLeave={handleMouseUp} onDoubleClick={handleDoubleClick}>
+                        <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+                            <g style={{ opacity: activeLayer !== 'FLOOR_PLAN' ? 0.3 : 1, transition: 'opacity 0.3s' }}>
+                                {walls.map((wall) => {
+                                    const isSelected = selectedIds.includes(wall.id); const isMoving = roomMoveState && roomMoveState.walls.some(w => w.id === wall.id);
+                                    const length = distance(wall.start, wall.end); const mid = midpoint(wall.start, wall.end); const angle = getAngle(wall.start, wall.end);
+                                    const textAngle = (angle > 90 || angle < -90) ? angle + 180 : angle; const labelOffset = (wall.thickness / 2) + 12;
+                                    const shouldShowMeasure = showMeasures && !wall.hideLabel && !isMoving && activeLayer === 'FLOOR_PLAN';
+                                    return (
+                                        <g key={wall.id} className="group" style={{ opacity: isMoving ? 0.3 : 1 }}>
+                                            {activeLayer === 'FLOOR_PLAN' && <line x1={wall.start.x} y1={wall.start.y} x2={wall.end.x} y2={wall.end.y} stroke="transparent" strokeWidth={Math.max(wall.thickness + 20, 30)} className="cursor-pointer" onClick={(e) => { e.stopPropagation(); if (tool === 'SELECT') onSelect([wall.id], e.ctrlKey || e.metaKey); }} />}
+                                            <line x1={wall.start.x} y1={wall.start.y} x2={wall.end.x} y2={wall.end.y} strokeWidth={wall.thickness} strokeLinecap="square" className={`transition-colors pointer-events-none ${isSelected ? 'stroke-[#137fec]' : (hoveredWallId === wall.id ? 'stroke-slate-500' : 'stroke-slate-600 dark:stroke-slate-400')}`} />
+                                            <line x1={wall.start.x} y1={wall.start.y} x2={wall.end.x} y2={wall.end.y} strokeWidth={Math.max(0, wall.thickness - 2)} strokeLinecap="square" className={`pointer-events-none ${isSelected ? 'stroke-[#60a5fa]' : (hoveredWallId === wall.id ? 'stroke-slate-400' : 'stroke-slate-200 dark:stroke-slate-300')}`} />
+                                            {windows.filter(w => w.wallId === wall.id).map(win => {
+                                                const ratio = win.distFromStart / length; const cx = wall.start.x + (wall.end.x - wall.start.x) * ratio; const cy = wall.start.y + (wall.end.y - wall.start.y) * ratio;
+                                                return <g key={win.id} transform={`translate(${cx}, ${cy}) rotate(${angle})`} onClick={(e) => { e.stopPropagation(); if (tool === 'SELECT') onSelect([win.id], e.ctrlKey || e.metaKey); }} className={`cursor-pointer hover:opacity-80 ${activeLayer !== 'FLOOR_PLAN' ? 'pointer-events-none' : ''}`}><rect x={-win.width / 2} y={-wall.thickness / 2 - 1} width={win.width} height={wall.thickness + 2} className="fill-background-light dark:fill-[#1e2329]" /><rect x={-win.width / 2} y={-wall.thickness / 2} width={win.width} height={wall.thickness} fill="white" fillOpacity="0.2" className={selectedIds.includes(win.id) ? 'stroke-[#137fec]' : 'stroke-slate-400 dark:stroke-slate-300'} strokeWidth="1" /><line x1={-win.width / 2} y1={-wall.thickness/4} x2={win.width/2} y2={-wall.thickness/4} className={selectedIds.includes(win.id) ? 'stroke-[#137fec]' : 'stroke-slate-400 dark:stroke-slate-300'} strokeWidth="1" /><line x1={-win.width / 2} y1={wall.thickness/4} x2={win.width/2} y2={wall.thickness/4} className={selectedIds.includes(win.id) ? 'stroke-[#137fec]' : 'stroke-slate-400 dark:stroke-slate-300'} strokeWidth="1" /></g>;
+                                            })}
+                                            {doors.filter(d => d.wallId === wall.id).map(door => {
+                                                const ratio = door.distFromStart / length; const cx = wall.start.x + (wall.end.x - wall.start.x) * ratio; const cy = wall.start.y + (wall.end.y - wall.start.y) * ratio; const scaleY = door.invert ? -1 : 1; const isDoorSelected = selectedIds.includes(door.id);
+                                                return <g key={door.id} transform={`translate(${cx}, ${cy}) rotate(${angle})`} onClick={(e) => { e.stopPropagation(); if (tool === 'SELECT') onSelect([door.id], e.ctrlKey || e.metaKey); }} className={`cursor-pointer hover:opacity-80 ${activeLayer !== 'FLOOR_PLAN' ? 'pointer-events-none' : ''}`}><rect x={-door.width / 2} y={-wall.thickness / 2 - 2} width={door.width} height={wall.thickness + 4} className="fill-background-light dark:fill-[#1e2329]" /><g transform={`scale(1, ${scaleY})`}>{door.openDirection === 'LEFT' ? <path d={`M ${door.width/2} ${-wall.thickness/2} A ${door.width} ${door.width} 0 0 0 ${-door.width/2} ${-wall.thickness/2 - door.width}`} fill="none" className={isDoorSelected ? 'stroke-[#60a5fa]' : 'stroke-slate-400 dark:stroke-slate-300'} strokeDasharray="4,2" strokeWidth="1" /> : <path d={`M ${-door.width/2} ${-wall.thickness/2} A ${door.width} ${door.width} 0 0 1 ${door.width/2} ${-wall.thickness/2 - door.width}`} fill="none" className={isDoorSelected ? 'stroke-[#60a5fa]' : 'stroke-slate-400 dark:stroke-slate-300'} strokeDasharray="4,2" strokeWidth="1" />}{door.openDirection === 'LEFT' ? <rect x={-door.width/2} y={-wall.thickness/2 - door.width} width={5} height={door.width} fill={isDoorSelected ? "#60a5fa" : "white"} className={isDoorSelected ? 'stroke-[#137fec]' : 'stroke-slate-400 dark:stroke-slate-300'} strokeWidth="1" /> : <rect x={door.width/2 - 5} y={-wall.thickness/2 - door.width} width={5} height={door.width} fill={isDoorSelected ? "#60a5fa" : "white"} className={isDoorSelected ? 'stroke-[#137fec]' : 'stroke-slate-400 dark:stroke-slate-300'} strokeWidth="1" />}<rect x={-door.width/2} y={-wall.thickness/2} width={3} height={wall.thickness} className="fill-slate-400 dark:fill-slate-300" /><rect x={door.width/2 - 3} y={-wall.thickness/2} width={3} height={wall.thickness} className="fill-slate-400 dark:fill-slate-300" /></g>{isDoorSelected && (<circle cx={0} cy={0} r={4} fill="#137fec" />)}</g>;
+                                            })}
+                                            {shouldShowMeasure && <g transform={`translate(${mid.x}, ${mid.y}) rotate(${textAngle}) translate(0, -${labelOffset})`}><rect x="-22" y="-7" width="44" height="14" rx="2" className="fill-slate-200 dark:fill-slate-800 opacity-90" /><text x="0" y="3.5" textAnchor="middle" fontSize="9" fontWeight="bold" className="pointer-events-none select-none font-sans fill-slate-900 dark:fill-white">{formatLength(length)}</text></g>}
+                                        </g>
+                                    );
+                                })}
+                            </g>
+                            {isPlumbingVisible && <g>{pipes.map(pipe => { const isSelected = selectedIds.includes(pipe.id); const strokeColor = isSelected ? '#eab308' : getSystemColor(pipe.system); const strokeWidth = getPipeWidth(pipe.diameter); const length = distance(pipe.start, pipe.end); const mid = midpoint(pipe.start, pipe.end); const angle = getAngle(pipe.start, pipe.end); const textAngle = (angle > 90 || angle < -90) ? angle + 180 : angle; return <g key={pipe.id} onClick={(e) => { e.stopPropagation(); if (tool === 'SELECT') onSelect([pipe.id], e.ctrlKey || e.metaKey); }} className="cursor-pointer"><line x1={pipe.start.x} y1={pipe.start.y} x2={pipe.end.x} y2={pipe.end.y} stroke="transparent" strokeWidth={Math.max(strokeWidth + 10, 15)} /><line x1={pipe.start.x} y1={pipe.start.y} x2={pipe.end.x} y2={pipe.end.y} stroke={strokeColor} strokeWidth={strokeWidth} strokeLinecap="round" />{isSelected && <line x1={pipe.start.x} y1={pipe.start.y} x2={pipe.end.x} y2={pipe.end.y} stroke="white" strokeWidth={1} strokeDasharray="4,4" />}{showMeasures && activeLayer === 'PLUMBING' && <g transform={`translate(${mid.x}, ${mid.y}) rotate(${textAngle})`}><rect x="-20" y="-7" width="40" height="14" rx="2" className="fill-slate-100 dark:fill-slate-800 opacity-80" /><text x="0" y="3.5" textAnchor="middle" fontSize="8.5" fontWeight="bold" className="pointer-events-none select-none font-sans fill-slate-700 dark:fill-slate-300">{formatLength(length)}</text></g>}</g>; })}{fittings.map(f => renderPlumbingItem(f, 'FITTING', selectedIds.includes(f.id)))}{valves.map(v => renderPlumbingItem(v, 'VALVE', selectedIds.includes(v.id)))}{points.map(p => renderPlumbingItem(p, 'POINT', selectedIds.includes(p.id)))}</g>}
+                            {isElectricalVisible && (wires.length > 0 || symbols.length > 0) && <g>{wires.map(wire => { const isSelected = selectedIds.includes(wire.id); const length = distance(wire.start, wire.end); const mid = midpoint(wire.start, wire.end); const angle = getAngle(wire.start, wire.end); const textAngle = (angle > 90 || angle < -90) ? angle + 180 : angle; const redLine = getOffsetPoints(wire.start, wire.end, WIRE_SPACING_PX); const yellowLine = getOffsetPoints(wire.start, wire.end, -WIRE_SPACING_PX); return <g key={wire.id} onClick={(e) => { e.stopPropagation(); if (tool === 'SELECT') onSelect([wire.id], e.ctrlKey || e.metaKey); }} className="cursor-pointer"><line x1={wire.start.x} y1={wire.start.y} x2={wire.end.x} y2={wire.end.y} stroke="transparent" strokeWidth={20} />{wire.hasPhase && <line x1={redLine.start.x} y1={redLine.start.y} x2={redLine.end.x} y2={redLine.end.y} stroke="#ef4444" strokeWidth={1.5} />}{wire.hasNeutral && <line x1={wire.start.x} y1={wire.start.y} x2={wire.end.x} y2={wire.end.y} stroke="#3b82f6" strokeWidth={1.5} />}{wire.hasEarth && <line x1={yellowLine.start.x} y1={yellowLine.start.y} x2={yellowLine.end.x} y2={yellowLine.end.y} stroke="#eab308" strokeWidth={1.5} />}{isSelected && <line x1={wire.start.x} y1={wire.start.y} x2={wire.end.x} y2={wire.end.y} stroke="rgba(59, 130, 246, 0.3)" strokeWidth={15} strokeLinecap="round" />}{showMeasures && activeLayer === 'ELECTRICAL' && <g transform={`translate(${mid.x}, ${mid.y}) rotate(${textAngle})`}><rect x="-20" y="-7" width="40" height="14" rx="2" className="fill-slate-100 dark:fill-slate-800 opacity-80" /><text x="0" y="3.5" textAnchor="middle" fontSize="8.5" fontWeight="bold" className="pointer-events-none select-none font-sans fill-slate-700 dark:fill-slate-300">{formatLength(length)}</text></g>}</g>; })}{symbols.map(s => renderSymbol(s, selectedIds.includes(s.id)))}</g>}
+                            {activeLayer === 'FLOOR_PLAN' && (tool === 'SELECT' || tool === 'MOVE_ROOM') && walls.flatMap(w => [w.start, w.end]).map((p, idx) => <rect key={`w-${idx}`} x={p.x - 4 / zoom} y={p.y - 4 / zoom} width={8 / zoom} height={8 / zoom} fill={roomMoveState && roomMoveState.basePoint.x === p.x && roomMoveState.basePoint.y === p.y ? "#ef4444" : (activeNodeOriginalPos && activeNodeOriginalPos.x === p.x && activeNodeOriginalPos.y === p.y ? "#60a5fa" : "#137fec")} stroke="white" strokeWidth={1 / zoom} className={`transition-transform ${tool === 'MOVE_ROOM' ? 'cursor-pointer' : 'cursor-crosshair hover:scale-125'}`} />)}
+                            {activeLayer === 'ELECTRICAL' && tool === 'SELECT' && wires.flatMap(w => [w.start, w.end]).map((p, idx) => <circle key={`e-${idx}`} cx={p.x} cy={p.y} r={3 / zoom} fill="#eab308" stroke="white" strokeWidth={1} />)}
+                            {activeLayer === 'PLUMBING' && tool === 'SELECT' && pipes.flatMap(p => [p.start, p.end]).map((p, idx) => <circle key={`p-${idx}`} cx={p.x} cy={p.y} r={3 / zoom} fill="#06b6d4" stroke="white" strokeWidth={1} />)}
+                            {tool === 'WALL' && drawingStart && currentMousePos && activeLayer === 'FLOOR_PLAN' && <g className="pointer-events-none opacity-70"><line x1={drawingStart.x} y1={drawingStart.y} x2={currentMousePos.x} y2={currentMousePos.y} stroke="#137fec" strokeWidth={defaultWallThickness * SCALE_PX_PER_METER} strokeDasharray="5,5" /><g transform={`translate(${midpoint(drawingStart, currentMousePos).x}, ${midpoint(drawingStart, currentMousePos).y})`}><rect x="-30" y="-25" width="60" height="20" rx="4" fill="#137fec" /><text x="0" y="-11" textAnchor="middle" fill="white" fontSize="10" fontWeight="bold" className="select-none">{formatLength(distance(drawingStart, currentMousePos))}</text></g></g>}
+                            {tool === 'WIRE' && drawingStart && currentMousePos && activeLayer === 'ELECTRICAL' && <g className="pointer-events-none opacity-70">{wireSettings.hasPhase && <line x1={getOffsetPoints(drawingStart, currentMousePos, WIRE_SPACING_PX).start.x} y1={getOffsetPoints(drawingStart, currentMousePos, WIRE_SPACING_PX).start.y} x2={getOffsetPoints(drawingStart, currentMousePos, WIRE_SPACING_PX).end.x} y2={getOffsetPoints(drawingStart, currentMousePos, WIRE_SPACING_PX).end.y} stroke="#ef4444" strokeWidth={1} strokeDasharray="4,4"/>}{wireSettings.hasNeutral && <line x1={drawingStart.x} y1={drawingStart.y} x2={currentMousePos.x} y2={currentMousePos.y} stroke="#3b82f6" strokeWidth={1} strokeDasharray="4,4"/>}{wireSettings.hasEarth && <line x1={getOffsetPoints(drawingStart, currentMousePos, -WIRE_SPACING_PX).start.x} y1={getOffsetPoints(drawingStart, currentMousePos, -WIRE_SPACING_PX).start.y} x2={getOffsetPoints(drawingStart, currentMousePos, -WIRE_SPACING_PX).end.x} y2={getOffsetPoints(drawingStart, currentMousePos, -WIRE_SPACING_PX).end.y} stroke="#eab308" strokeWidth={1} strokeDasharray="4,4"/>}<g transform={`translate(${midpoint(drawingStart, currentMousePos).x}, ${midpoint(drawingStart, currentMousePos).y})`}><rect x="-30" y="-25" width="60" height="20" rx="4" fill="#eab308" /><text x="0" y="-11" textAnchor="middle" fill="white" fontSize="10" fontWeight="bold" className="select-none">{formatLength(distance(drawingStart, currentMousePos))}</text></g></g>}
+                            {tool === 'PIPE' && drawingStart && currentMousePos && activeLayer === 'PLUMBING' && <g className="pointer-events-none opacity-70"><line x1={drawingStart.x} y1={drawingStart.y} x2={currentMousePos.x} y2={currentMousePos.y} stroke={getSystemColor(plumbingSettings.system)} strokeWidth={getPipeWidth(plumbingSettings.diameter)} strokeDasharray="5,5" strokeLinecap="round" /><g transform={`translate(${midpoint(drawingStart, currentMousePos).x}, ${midpoint(drawingStart, currentMousePos).y})`}><rect x="-30" y="-25" width="60" height="20" rx="4" fill={getSystemColor(plumbingSettings.system)} /><text x="0" y="-11" textAnchor="middle" fill="white" fontSize="10" fontWeight="bold" className="select-none">{formatLength(distance(drawingStart, currentMousePos))}</text></g></g>}
+                            {tool === 'MOVE_ROOM' && roomMoveState && currentMousePos && <g className="pointer-events-none opacity-80">{roomMoveState.walls.map(w => { const deltaX = currentMousePos.x - roomMoveState.basePoint.x; const deltaY = currentMousePos.y - roomMoveState.basePoint.y; return <line key={w.id} x1={w.start.x + deltaX} y1={w.start.y + deltaY} x2={w.end.x + deltaX} y2={w.end.y + deltaY} stroke="#22c55e" strokeWidth={w.thickness} strokeDasharray="10,5" strokeLinecap="square" />; })}<circle cx={currentMousePos.x} cy={currentMousePos.y} r={6 / zoom} fill="#22c55e" stroke="white" strokeWidth={2 / zoom} /></g>}
+                        </g>
+                    </svg>
+                    <div className="absolute bottom-56 right-6 flex flex-col gap-2 z-20"><button className="size-10 flex items-center justify-center bg-white dark:bg-[#283039] text-slate-700 dark:text-white rounded-lg shadow-lg hover:bg-slate-50 dark:hover:bg-[#3b4754] transition-colors" onClick={zoomIn}><span className="material-symbols-outlined">add</span></button><button className="size-10 flex items-center justify-center bg-white dark:bg-[#283039] text-slate-700 dark:text-white rounded-lg shadow-lg hover:bg-slate-50 dark:hover:bg-[#3b4754] transition-colors" onClick={zoomOut}><span className="material-symbols-outlined">remove</span></button><button className="mt-2 size-10 flex items-center justify-center bg-blue-500 text-white rounded-lg shadow-lg hover:bg-blue-600 transition-colors" onClick={resetView}><span className="material-symbols-outlined">fit_screen</span></button></div>
+                    <div className="absolute bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-[#1e2329]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700 pointer-events-auto h-80 flex transition-all">
+                        <div className="flex-1 p-4 border-r border-slate-200 dark:border-slate-700 overflow-y-auto"><div className="flex items-center gap-2 mb-3 pb-2 border-b border-slate-200 dark:border-slate-700"><span className="material-symbols-outlined text-blue-500">architecture</span><h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-white">Construção</h3></div><div className="grid grid-cols-2 gap-3"><div className="flex items-center justify-between bg-slate-50 dark:bg-[#283039] p-2 rounded"><div className="flex items-center gap-2"><span className="material-symbols-outlined text-slate-400 text-lg">rectangle</span><span className="text-xs text-slate-600 dark:text-slate-300">Paredes Totais</span></div><span className="text-sm font-bold text-blue-500">{totalWallLength.toFixed(2)} m</span></div><div className="flex items-center justify-between bg-slate-50 dark:bg-[#283039] p-2 rounded"><div className="flex items-center gap-2"><span className="material-symbols-outlined text-slate-400 text-lg">door_front</span><span className="text-xs text-slate-600 dark:text-slate-300">Portas</span></div><span className="text-sm font-bold dark:text-white">{doors.length}</span></div><div className="flex items-center justify-between bg-slate-50 dark:bg-[#283039] p-2 rounded"><div className="flex items-center gap-2"><span className="material-symbols-outlined text-slate-400 text-lg">window</span><span className="text-xs text-slate-600 dark:text-slate-300">Janelas</span></div><span className="text-sm font-bold dark:text-white">{windows.length}</span></div></div></div>
+                        <div className="flex-1 p-4 border-r border-slate-200 dark:border-slate-700 overflow-y-auto"><div className="flex items-center gap-2 mb-3 pb-2 border-b border-slate-200 dark:border-slate-700"><span className="material-symbols-outlined text-yellow-500">bolt</span><h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-white">Elétrica</h3></div><div className="mb-3"><p className="text-[10px] uppercase text-slate-400 font-bold mb-1">Fiação (Total)</p><div className="grid grid-cols-3 gap-2"><div className="bg-red-50 dark:bg-red-900/10 p-2 rounded border border-red-100 dark:border-red-900/20"><div className="flex items-center gap-1 mb-1"><div className="w-2 h-2 rounded-full bg-red-500"></div><span className="text-[10px] font-medium text-red-600 dark:text-red-400">Fase</span></div><p className="text-sm font-bold text-slate-700 dark:text-white">{wireStats.red.toFixed(1)}m</p></div><div className="bg-blue-50 dark:bg-blue-900/10 p-2 rounded border border-blue-100 dark:border-blue-900/20"><div className="flex items-center gap-1 mb-1"><div className="w-2 h-2 rounded-full bg-blue-500"></div><span className="text-[10px] font-medium text-blue-600 dark:text-blue-400">Neutro</span></div><p className="text-sm font-bold text-slate-700 dark:text-white">{wireStats.blue.toFixed(1)}m</p></div><div className="bg-yellow-50 dark:bg-yellow-900/10 p-2 rounded border border-yellow-100 dark:border-yellow-900/20"><div className="flex items-center gap-1 mb-1"><div className="w-2 h-2 rounded-full bg-yellow-500"></div><span className="text-[10px] font-medium text-yellow-600 dark:text-yellow-400">Terra</span></div><p className="text-sm font-bold text-slate-700 dark:text-white">{wireStats.yellow.toFixed(1)}m</p></div></div></div><div><p className="text-[10px] uppercase text-slate-400 font-bold mb-1">Pontos</p><div className="grid grid-cols-2 gap-2"><div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300"><div className="flex items-center gap-1"><span className="material-symbols-outlined text-sm">toggle_on</span> Interruptores</div><span className="font-bold dark:text-white">{symbolCounts.SWITCH}</span></div><div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300"><div className="flex items-center gap-1"><span className="material-symbols-outlined text-sm">power</span> Tomadas</div><span className="font-bold dark:text-white">{symbolCounts.SOCKET}</span></div><div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300"><div className="flex items-center gap-1"><span className="material-symbols-outlined text-sm">settings_power</span> Conjuntos</div><span className="font-bold dark:text-white">{symbolCounts.SOCKET_SWITCH}</span></div><div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300"><div className="flex items-center gap-1"><span className="material-symbols-outlined text-sm">lightbulb</span> Lâmpadas</div><span className="font-bold dark:text-white">{symbolCounts.LAMP}</span></div></div></div></div>
+                        <div className="flex-1 p-4 overflow-y-auto"><div className="flex items-center gap-2 mb-3 pb-2 border-b border-slate-200 dark:border-slate-700"><span className="material-symbols-outlined text-cyan-500">water_pump</span><h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-white">Hidráulica</h3></div><div className="grid grid-cols-2 gap-4"><div><h4 className="flex items-center gap-2 text-xs font-bold uppercase text-slate-500 dark:text-slate-400 mb-2 border-b border-slate-100 dark:border-slate-800 pb-1"><div className="w-2 h-2 rounded-full bg-[#0ea5e9]"></div>Água (Água Fria)</h4>{plumbingBOM.COLD.length === 0 ? <p className="text-xs text-slate-400 italic pl-4">Nenhum item.</p> : <div className="space-y-1">{plumbingBOM.COLD.map((item, idx) => <div key={idx} className="flex justify-between items-start text-xs p-1 hover:bg-slate-50 dark:hover:bg-slate-800 rounded"><div className="flex flex-col"><span className="font-medium text-slate-700 dark:text-slate-200">{item.name}</span><span className="text-[10px] text-slate-500">{formatMaterial(item.material)} - <span className="font-semibold">{item.diameter}mm</span></span></div><span className="font-bold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded text-[10px]">{item.unit === 'm' ? item.quantity.toFixed(2) : item.quantity} {item.unit}</span></div>)}</div>}</div><div className="border-l border-slate-100 dark:border-slate-700 pl-4"><h4 className="flex items-center gap-2 text-xs font-bold uppercase text-slate-500 dark:text-slate-400 mb-2 border-b border-slate-100 dark:border-slate-800 pb-1"><div className="w-2 h-2 rounded-full bg-[#854d0e]"></div>Esgoto</h4>{plumbingBOM.SEWAGE.length === 0 ? <p className="text-xs text-slate-400 italic pl-4">Nenhum item.</p> : <div className="space-y-1">{plumbingBOM.SEWAGE.map((item, idx) => <div key={idx} className="flex justify-between items-start text-xs p-1 hover:bg-slate-50 dark:hover:bg-slate-800 rounded"><div className="flex flex-col"><span className="font-medium text-slate-700 dark:text-slate-200">{item.name}</span><span className="text-[10px] text-slate-500">{formatMaterial(item.material)} - <span className="font-semibold">{item.diameter}mm</span></span></div><span className="font-bold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded text-[10px]">{item.unit === 'm' ? item.quantity.toFixed(2) : item.quantity} {item.unit}</span></div>)}</div>}</div></div></div>
+                    </div>
+                    {tool === 'MOVE_ROOM' && <div className="absolute top-6 left-1/2 -translate-x-1/2 bg-slate-900/80 text-white px-4 py-2 rounded-full text-sm font-medium backdrop-blur-sm pointer-events-none">{roomMoveState ? "Selecione o ponto de destino" : "Selecione uma vértice para mover o cômodo"}</div>}
+                    {tool === 'SELECT' && itemDragState && <div className="absolute top-6 left-1/2 -translate-x-1/2 bg-blue-500/80 text-white px-4 py-2 rounded-full text-sm font-medium backdrop-blur-sm pointer-events-none">Arrastando...</div>}
+                    <div className="absolute bottom-[350px] left-6 flex flex-col gap-2 items-start pointer-events-none z-20 transition-all">
+                        {activeLayer !== 'FLOOR_PLAN' && <div className="text-yellow-600 bg-yellow-100 dark:bg-yellow-900/80 px-3 py-1 rounded text-xs border border-yellow-200 dark:border-yellow-800 backdrop-blur-sm">Modo {activeLayer === 'ELECTRICAL' ? 'Elétrico' : 'Hidráulico'}: Paredes bloqueadas.</div>}
+                        {tool === 'SELECT' && !itemDragState && !roomMoveState && hoveredWallId === null && activeLayer === 'FLOOR_PLAN' && <div className="text-slate-500 dark:text-slate-400 text-xs bg-white/80 dark:bg-[#1e2329]/80 px-2 py-1 rounded backdrop-blur-sm">Dica: Clique duplo na porta para inverter</div>}
+                    </div>
+                </div>
+            );
+        };
+
+        // 5. MAIN APP COMPONENT
+        const initialState = { walls: [], doors: [], windows: [], wires: [], symbols: [], pipes: [], fittings: [], valves: [], points: [] };
+
+        function App() {
+            const [history, setHistory] = React.useState([initialState]);
+            const [historyIndex, setHistoryIndex] = React.useState(0);
+            const currentScene = history[historyIndex];
+            const [projectName, setProjectName] = React.useState("Meu Projeto");
+            const [activeLayer, setActiveLayer] = React.useState('FLOOR_PLAN');
+            const [activeTool, setActiveTool] = React.useState('SELECT');
+            const [selectedIds, setSelectedIds] = React.useState([]);
+            const [snapToGrid, setSnapToGrid] = React.useState(true);
+            const [showMeasures, setShowMeasures] = React.useState(true);
+            const [polarIncrement, setPolarIncrement] = React.useState(0.5);
+            const [defaultWallThickness, setDefaultWallThickness] = React.useState(0.15);
+            const [gridSize, setGridSize] = React.useState(1.0);
+            const [showElectricalOverlay, setShowElectricalOverlay] = React.useState(false);
+            const [showPlumbingOverlay, setShowPlumbingOverlay] = React.useState(false);
+            const [wireSettings, setWireSettings] = React.useState({ hasPhase: true, hasNeutral: true, hasEarth: true });
+            const [plumbingSettings, setPlumbingSettings] = React.useState({ system: 'COLD', material: 'PVC_SOLDAVEL', diameter: 25, fittingType: 'ELBOW_90', valveType: 'GENERAL', pointType: 'SHOWER' });
+            const [defaultRoomWidth, setDefaultRoomWidth] = React.useState(4.0);
+            const [defaultRoomHeight, setDefaultRoomHeight] = React.useState(4.0);
+            const [isDarkMode, setIsDarkMode] = React.useState(true);
+
+            React.useEffect(() => {
+                if (isDarkMode) { document.documentElement.classList.add('dark'); } else { document.documentElement.classList.remove('dark'); }
+            }, [isDarkMode]);
+
+            const pushToHistory = (newState) => {
+                const newHistory = history.slice(0, historyIndex + 1);
+                newHistory.push(newState);
+                setHistory(newHistory);
+                setHistoryIndex(newHistory.length - 1);
+            };
+
+            const undo = () => { if (historyIndex > 0) { setHistoryIndex(historyIndex - 1); setSelectedIds([]); } };
+            const redo = () => { if (historyIndex < history.length - 1) { setHistoryIndex(historyIndex + 1); setSelectedIds([]); } };
+
+            const handleWallAdd = (newWall) => pushToHistory({ ...currentScene, walls: [...currentScene.walls, { ...newWall, hideLabel: false }] });
+            const handleDoorAdd = (newDoor) => { pushToHistory({ ...currentScene, doors: [...currentScene.doors, newDoor] }); setActiveTool('SELECT'); };
+            const handleWindowAdd = (newWindow) => { pushToHistory({ ...currentScene, windows: [...currentScene.windows, newWindow] }); setActiveTool('SELECT'); };
+            const handleWireAdd = (newWire) => pushToHistory({ ...currentScene, wires: [...currentScene.wires, { ...newWire, ...wireSettings }] });
+            const handleSymbolAdd = (newSymbol) => pushToHistory({ ...currentScene, symbols: [...currentScene.symbols, newSymbol] });
+            const handleSymbolUpdate = (id, pos) => pushToHistory({ ...currentScene, symbols: currentScene.symbols.map(s => s.id === id ? { ...s, position: pos } : s) });
+            const handlePipeAdd = (newPipe) => pushToHistory({ ...currentScene, pipes: [...currentScene.pipes, { ...newPipe, system: plumbingSettings.system, material: plumbingSettings.material, diameter: plumbingSettings.diameter }] });
+            const handlePlumbingItemAdd = (item) => {
+                if(item.type === 'FITTING') pushToHistory({...currentScene, fittings: [...currentScene.fittings, item]});
+                else if (item.type === 'VALVE') pushToHistory({...currentScene, valves: [...currentScene.valves, item]});
+                else if (item.type === 'POINT') pushToHistory({...currentScene, points: [...currentScene.points, item]});
+            };
+            const handlePlumbingItemUpdate = (type, id, pos) => {
+                if(type === 'FITTING') pushToHistory({...currentScene, fittings: currentScene.fittings.map(f => f.id === id ? {...f, position: pos} : f)});
+                else if (type === 'VALVE') pushToHistory({...currentScene, valves: currentScene.valves.map(v => v.id === id ? {...v, position: pos} : v)});
+                else if (type === 'POINT') pushToHistory({...currentScene, points: currentScene.points.map(p => p.id === id ? {...p, position: pos} : p)});
+            };
+
+            const handleWallUpdate = (updatedWall) => pushToHistory({ ...currentScene, walls: currentScene.walls.map(w => w.id === updatedWall.id ? updatedWall : w) });
+            const handleBatchWallUpdate = (updatedWalls) => {
+                const newWalls = currentScene.walls.map(w => { const match = updatedWalls.find(uw => uw.id === w.id); return match || w; });
+                pushToHistory({ ...currentScene, walls: newWalls });
+            };
+            const handleNodeDrag = (oldPos, newPos) => {
+                const threshold = 0.1;
+                const updatedWalls = currentScene.walls.map(wall => {
+                    let newStart = wall.start; let newEnd = wall.end;
+                    if (distance(wall.start, oldPos) < threshold) newStart = newPos; if (distance(wall.end, oldPos) < threshold) newEnd = newPos;
+                    return { ...wall, start: newStart, end: newEnd };
+                });
+                const newHistory = [...history]; newHistory[historyIndex] = { ...currentScene, walls: updatedWalls }; setHistory(newHistory);
+            };
+            const handleNodeDragEnd = () => pushToHistory(currentScene);
+            const handlePropertyUpdate = (type, id, updates) => {
+                const newState = { ...currentScene };
+                if(type === 'WALL') newState.walls = newState.walls.map(w => w.id === id ? { ...w, ...updates } : w);
+                else if(type === 'DOOR') newState.doors = newState.doors.map(d => d.id === id ? { ...d, ...updates } : d);
+                else if(type === 'WINDOW') newState.windows = newState.windows.map(w => w.id === id ? { ...w, ...updates } : w);
+                else if(type === 'SYMBOL') newState.symbols = newState.symbols.map(s => s.id === id ? { ...s, ...updates } : s);
+                else if(type === 'PIPE') newState.pipes = newState.pipes.map(p => p.id === id ? { ...p, ...updates } : p);
+                else if(type === 'FITTING') newState.fittings = newState.fittings.map(f => f.id === id ? { ...f, ...updates } : f);
+                else if(type === 'VALVE') newState.valves = newState.valves.map(v => v.id === id ? { ...v, ...updates } : v);
+                else if(type === 'POINT') newState.points = newState.points.map(p => p.id === id ? { ...p, ...updates } : p);
+                pushToHistory(newState);
+            };
+            const handleSelectionDelete = () => {
+                if (selectedIds.length === 0) return;
+                const newState = {
+                    walls: currentScene.walls.filter(w => !selectedIds.includes(w.id)),
+                    doors: currentScene.doors.filter(d => !selectedIds.includes(d.id) && !selectedIds.includes(d.wallId)),
+                    windows: currentScene.windows.filter(w => !selectedIds.includes(w.id) && !selectedIds.includes(w.wallId)),
+                    wires: currentScene.wires.filter(w => !selectedIds.includes(w.id)),
+                    symbols: currentScene.symbols.filter(s => !selectedIds.includes(s.id)),
+                    pipes: currentScene.pipes.filter(p => !selectedIds.includes(p.id)),
+                    fittings: currentScene.fittings.filter(f => !selectedIds.includes(f.id)),
+                    valves: currentScene.valves.filter(v => !selectedIds.includes(v.id)),
+                    points: currentScene.points.filter(p => !selectedIds.includes(p.id))
+                };
+                pushToHistory(newState); setSelectedIds([]);
+            };
+            const handleRoomAdd = (center) => {
+                const widthPx = defaultRoomWidth * SCALE_PX_PER_METER; const heightPx = defaultRoomHeight * SCALE_PX_PER_METER; const halfW = widthPx / 2; const halfH = heightPx / 2; const t = defaultWallThickness * SCALE_PX_PER_METER; const idBase = Date.now();
+                const createWall = (idSuffix, s, e) => ({ id: idBase + idSuffix, type: 'WALL', start: s, end: e, thickness: t, hideLabel: false });
+                const w1 = createWall('1', { x: center.x - halfW, y: center.y - halfH}, { x: center.x + halfW, y: center.y - halfH}); const w2 = createWall('2', { x: center.x + halfW, y: center.y - halfH}, { x: center.x + halfW, y: center.y + halfH}); const w3 = createWall('3', { x: center.x + halfW, y: center.y + halfH}, { x: center.x - halfW, y: center.y + halfH}); const w4 = createWall('4', { x: center.x - halfW, y: center.y + halfH}, { x: center.x - halfW, y: center.y - halfH});
+                pushToHistory({ ...currentScene, walls: [...currentScene.walls, w1, w2, w3, w4] }); setActiveTool('SELECT');
+            };
+            const handleSelectionChange = (ids, append) => {
+                if (append) { const newSet = new Set(selectedIds); ids.forEach(id => { if (newSet.has(id)) newSet.delete(id); else newSet.add(id); }); setSelectedIds(Array.from(newSet)); } else { setSelectedIds(ids); }
+            };
+            const getSafeFileName = (ext) => { const safeName = projectName.trim() ? projectName.trim() : "Sem Titulo"; return `${safeName.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${ext}`; };
+            const handleSaveProject = () => {
+                const projectData = JSON.stringify(currentScene, null, 2); const blob = new Blob([projectData], { type: 'application/json' }); const url = URL.createObjectURL(blob);
+                const link = document.createElement('a'); link.href = url; link.download = getSafeFileName('json'); document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(url);
+            };
+            const handleLoadProject = (e) => {
+                const file = e.target.files?.[0]; if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (event) => { try { const content = event.target?.result; const loadedScene = JSON.parse(content); if (Array.isArray(loadedScene.walls)) { const sanitizedState = { walls: loadedScene.walls, doors: loadedScene.doors || [], windows: loadedScene.windows || [], wires: loadedScene.wires || [], symbols: loadedScene.symbols || [], pipes: loadedScene.pipes || [], fittings: loadedScene.fittings || [], valves: loadedScene.valves || [], points: loadedScene.points || [] }; pushToHistory(sanitizedState); setSelectedIds([]); setActiveTool('SELECT'); setActiveLayer('FLOOR_PLAN'); } else { alert("Arquivo de projeto inválido."); } } catch (err) { console.error(err); alert("Erro ao ler o arquivo."); } };
+                reader.readAsText(file); e.target.value = '';
+            };
+            
+            const handleExportPDF = async () => {
+                const element = document.getElementById('editor-canvas-container'); if (!element) return;
+                const originalLayer = activeLayer; const originalSelection = selectedIds; const originalTool = activeTool; const originalElecOverlay = showElectricalOverlay; const originalPlumbOverlay = showPlumbingOverlay;
+                setSelectedIds([]); setActiveTool('SELECT');
+                const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+                const { jsPDF } = window.jspdf;
+                try {
+                    setActiveLayer('FLOOR_PLAN'); setShowElectricalOverlay(false); setShowPlumbingOverlay(false); await wait(300);
+                    const canvas1 = await html2canvas(element, { scale: 2, logging: false, useCORS: true, backgroundColor: isDarkMode ? '#1e2329' : '#f6f7f8' });
+                    const pdf = new jsPDF({ orientation: 'landscape', unit: 'px', format: [canvas1.width, canvas1.height] });
+                    pdf.addImage(canvas1.toDataURL('image/jpeg', 0.8), 'JPEG', 0, 0, canvas1.width, canvas1.height);
+                    pdf.setTextColor(isDarkMode ? 255 : 0); pdf.setFontSize(24); pdf.text("Planta Baixa", 30, 40);
+
+                    setActiveLayer('ELECTRICAL'); await wait(300);
+                    const canvas2 = await html2canvas(element, { scale: 2, logging: false, useCORS: true, backgroundColor: isDarkMode ? '#1e2329' : '#f6f7f8' });
+                    pdf.addPage([canvas2.width, canvas2.height]); pdf.addImage(canvas2.toDataURL('image/jpeg', 0.8), 'JPEG', 0, 0, canvas2.width, canvas2.height); pdf.text("Projeto Elétrico", 30, 40);
+
+                    setActiveLayer('PLUMBING'); await wait(300);
+                    const canvas3 = await html2canvas(element, { scale: 2, logging: false, useCORS: true, backgroundColor: isDarkMode ? '#1e2329' : '#f6f7f8' });
+                    pdf.addPage([canvas3.width, canvas3.height]); pdf.addImage(canvas3.toDataURL('image/jpeg', 0.8), 'JPEG', 0, 0, canvas3.width, canvas3.height); pdf.text("Projeto Hidráulico", 30, 40);
+
+                    pdf.save(getSafeFileName('pdf'));
+                } catch (error) { console.error("Failed to export PDF", error); alert("Erro ao gerar PDF."); }
+                finally { setActiveLayer(originalLayer); setSelectedIds(originalSelection); setActiveTool(originalTool); setShowElectricalOverlay(originalElecOverlay); setShowPlumbingOverlay(originalPlumbOverlay); }
+            };
+
+            React.useEffect(() => {
+                const handleKeyDown = (e) => {
+                    const target = e.target; const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA';
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'z') { if (isInput) return; e.preventDefault(); undo(); }
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'y') { if (isInput) return; e.preventDefault(); redo(); }
+                    if (e.key === 'Delete' || e.key === 'Backspace') { if (isInput) return; handleSelectionDelete(); }
+                    if (e.key === 'Escape') { setSelectedIds([]); setActiveTool('SELECT'); }
+                };
+                window.addEventListener('keydown', handleKeyDown); return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [historyIndex, selectedIds, currentScene]);
+
+            const selectionData = { walls: currentScene.walls.filter(w => selectedIds.includes(w.id)), doors: currentScene.doors.filter(d => selectedIds.includes(d.id)), windows: currentScene.windows.filter(w => selectedIds.includes(w.id)), wires: currentScene.wires.filter(w => selectedIds.includes(w.id)), symbols: currentScene.symbols.filter(s => selectedIds.includes(s.id)), pipes: currentScene.pipes.filter(p => selectedIds.includes(p.id)), fittings: currentScene.fittings.filter(f => selectedIds.includes(f.id)), valves: currentScene.valves.filter(v => selectedIds.includes(v.id)), points: currentScene.points.filter(p => selectedIds.includes(p.id)) };
+
+            return (
+                <div className="bg-slate-50 dark:bg-[#101922] text-slate-900 dark:text-white font-sans overflow-hidden h-screen flex flex-col transition-colors duration-300">
+                    <Header onUndo={undo} onRedo={redo} canUndo={historyIndex > 0} canRedo={historyIndex < history.length - 1} isDarkMode={isDarkMode} onToggleTheme={() => setIsDarkMode(!isDarkMode)} onExportPDF={handleExportPDF} onSaveProject={handleSaveProject} onLoadProject={handleLoadProject} projectName={projectName} onProjectNameChange={setProjectName} />
+                    <div className="flex flex-1 overflow-hidden relative">
+                        <Toolbar activeTool={activeTool} setTool={(tool) => { setActiveTool(tool); setSelectedIds([]); }} activeLayer={activeLayer} setLayer={setActiveLayer} snapToGrid={snapToGrid} toggleSnap={() => setSnapToGrid(!snapToGrid)} showMeasures={showMeasures} toggleMeasures={() => setShowMeasures(!showMeasures)} polarIncrement={polarIncrement} setPolarIncrement={setPolarIncrement} defaultWallThickness={defaultWallThickness} setDefaultWallThickness={setDefaultWallThickness} gridSize={gridSize} setGridSize={setGridSize} roomWidth={defaultRoomWidth} setRoomWidth={setDefaultRoomWidth} roomHeight={defaultRoomHeight} setRoomHeight={setDefaultRoomHeight} wireSettings={wireSettings} setWireSettings={setWireSettings} plumbingSettings={plumbingSettings} setPlumbingSettings={setPlumbingSettings} showElectricalOverlay={showElectricalOverlay} setShowElectricalOverlay={setShowElectricalOverlay} showPlumbingOverlay={showPlumbingOverlay} setShowPlumbingOverlay={setShowPlumbingOverlay} />
+                        <EditorCanvas walls={currentScene.walls} doors={currentScene.doors} windows={currentScene.windows} wires={currentScene.wires} symbols={currentScene.symbols} pipes={currentScene.pipes} fittings={currentScene.fittings} valves={currentScene.valves} points={currentScene.points} tool={activeTool} activeLayer={activeLayer} selectedIds={selectedIds} snapToGrid={snapToGrid} showMeasures={showMeasures} polarIncrement={polarIncrement} defaultWallThickness={defaultWallThickness} gridSize={gridSize} showElectricalOverlay={showElectricalOverlay} showPlumbingOverlay={showPlumbingOverlay} onWallAdd={handleWallAdd} onDoorAdd={handleDoorAdd} onWindowAdd={handleWindowAdd} onWireAdd={handleWireAdd} onSymbolAdd={handleSymbolAdd} onSymbolUpdate={handleSymbolUpdate} onPipeAdd={handlePipeAdd} onPlumbingItemAdd={handlePlumbingItemAdd} onPlumbingItemUpdate={handlePlumbingItemUpdate} onSelect={handleSelectionChange} onWallUpdate={handleWallUpdate} onBatchWallUpdate={handleBatchWallUpdate} onNodeDrag={handleNodeDrag} onNodeDragEnd={handleNodeDragEnd} onRoomAdd={handleRoomAdd} onPropertyUpdate={handlePropertyUpdate} wireSettings={wireSettings} plumbingSettings={plumbingSettings} />
+                        <PropertiesPanel selection={selectionData} onDelete={handleSelectionDelete} onUpdate={handlePropertyUpdate} />
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+
+    </script>
+</body>
+</html>
