@@ -1,1 +1,0 @@
-# Criar_palnta_baixa_eletrica_e_hidraulica
